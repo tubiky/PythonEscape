@@ -1,0 +1,549 @@
+import * as THREE from 'three';
+import { Loop } from '../core/Loop';
+import { createRenderer, resizeRenderer } from '../core/Renderer';
+import { buildSetup } from '../content/pyValue';
+import type { MissionDef, RoomDef } from '../content/types';
+import { checkMission, type CheckOutcome } from '../python/checker';
+import { explainError } from '../python/errors';
+import { PythonRunner } from '../python/PythonRunner';
+import { LookControls } from '../scene/LookControls';
+import { RoomScene, type Interactable } from '../scene/RoomScene';
+import { Progress } from '../state/Progress';
+import { AudioSystem } from '../systems/AudioSystem';
+import { Hud } from '../ui/Hud';
+import { Notebook } from '../ui/Notebook';
+import { Overlays } from '../ui/Overlays';
+import { PaperModal } from '../ui/PaperModal';
+
+const DOOR_LOOK = new THREE.Vector3(0.28, 1.36, -3.5);
+
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly camera = new THREE.PerspectiveCamera(62, 1, 0.05, 40);
+  private readonly roomScene: RoomScene;
+  private readonly look: LookControls;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private readonly runner = new PythonRunner();
+  private readonly progress: Progress;
+  private readonly audio = new AudioSystem();
+  private readonly hud: Hud;
+  private readonly notebook: Notebook;
+  private readonly paperModal = new PaperModal();
+  private readonly overlays: Overlays;
+  private readonly loop: Loop;
+  private frame = 0;
+  private screenTimer = 0;
+  private secondTimer = 0;
+  private cursorOn = true;
+  private notebookOpen = false;
+  private playing = false;
+  private pausedForScreenshot = false;
+  private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  constructor(private readonly app: HTMLElement, private readonly canvas: HTMLCanvasElement, private readonly room: RoomDef) {
+    this.renderer = createRenderer(canvas);
+    this.renderer.toneMappingExposure = 1.0;
+    this.progress = new Progress(room);
+    this.roomScene = new RoomScene(room, this.renderer);
+    this.camera.position.set(0, 1.6, 0.7);
+
+    this.look = new LookControls(
+      this.camera,
+      canvas,
+      (x, y) => this.handleTap(x, y),
+      (x, y) => this.handleHover(x, y),
+    );
+
+    this.hud = new Hud(room, this.progress, {
+      onNotebook: () => this.toggleNotebook(),
+      onInventory: () => this.overlays.inventory((id) => this.openPaper(id)),
+      onHelp: () => this.overlays.help(),
+      onMenu: () => this.overlays.menu(() => this.resetProgress()),
+    });
+
+    this.notebook = new Notebook(room, this.progress, {
+      onRun: (mission, code) => void this.runCode(mission, code),
+      onSubmit: (mission, code) => void this.submitCode(mission, code),
+      onOpenPaper: (id) => this.openPaper(id),
+      onClose: () => this.setNotebook(false),
+      onMissionChange: () => this.drawScreen(),
+    });
+    this.overlays = new Overlays(room, this.progress);
+
+    app.append(this.hud.root, this.notebook.root, this.hud.tooltip, this.hud.toasts, this.paperModal.root, this.overlays.root);
+
+    this.runner.onStatus((status, detail) => {
+      this.notebook.setRunnerStatus(status, detail);
+      this.drawScreen();
+    });
+
+    this.restoreState();
+    this.look.lookAt(0, -0.02, true);
+    this.loop = new Loop((delta) => this.update(delta), () => this.render());
+    this.installTestHooks();
+
+    window.addEventListener('keydown', this.handleGlobalKey);
+  }
+
+  start(): void {
+    resizeRenderer(this.renderer, this.camera, 2);
+    this.loop.start();
+    this.overlays.intro((name, fresh) => {
+      if (fresh) this.resetProgress(false);
+      this.progress.start(name);
+      this.playing = true;
+      if (this.progress.escaped) {
+        this.hud.toast('이미 탈출에 성공한 기록이 있어요. 메뉴에서 기록을 초기화할 수 있어요.', 'info', 5000);
+      } else {
+        this.hud.toast('드래그로 방을 둘러보고, 종이를 클릭해 단서를 모으세요.', 'info', 5000);
+        window.setTimeout(() => this.hud.toast('책상 위 모니터(터미널)를 클릭하면 미션 수첩이 열려요.', 'info', 5000), 1800);
+      }
+    });
+  }
+
+  dispose(): void {
+    this.loop.stop();
+    this.look.dispose();
+    this.runner.dispose();
+    this.audio.dispose();
+    this.renderer.dispose();
+    window.removeEventListener('keydown', this.handleGlobalKey);
+  }
+
+  /* ───────────── 루프 ───────────── */
+
+  private update(delta: number): void {
+    this.frame += 1;
+    resizeRenderer(this.renderer, this.camera, 2);
+    if (this.pausedForScreenshot) {
+      this.publishDiagnostics();
+      return;
+    }
+    this.look.update(delta);
+    this.roomScene.update(delta, this.reducedMotion);
+
+    this.screenTimer += delta;
+    if (this.screenTimer > 0.55) {
+      this.screenTimer = 0;
+      this.cursorOn = !this.cursorOn;
+      this.drawScreen();
+    }
+    if (this.playing && !document.hidden) {
+      this.progress.addActiveTime(delta * 1000);
+      this.secondTimer += delta;
+      if (this.secondTimer > 0.5) {
+        this.secondTimer = 0;
+        this.hud.setTime(this.progress.activeMs);
+      }
+    }
+    this.publishDiagnostics();
+  }
+
+  private render(): void {
+    this.renderer.render(this.roomScene.scene, this.camera);
+  }
+
+  /* ───────────── 상태 ───────────── */
+
+  private restoreState(): void {
+    for (const id of this.progress.collected) this.roomScene.setPaperCollected(id, true);
+    this.room.periods.forEach((_, index) => this.updateLock(index, false));
+    this.roomScene.setPower(this.powerRestored(), false);
+    if (this.progress.escaped) this.roomScene.openDoor(false);
+    else this.roomScene.closeDoor();
+    this.hud.refresh();
+    this.notebook.refresh();
+  }
+
+  private resetProgress(announce = true): void {
+    this.progress.reset();
+    for (const paper of this.room.papers) this.roomScene.setPaperCollected(paper.id, false);
+    this.restoreState();
+    this.notebook.selectMission(this.notebook.firstUnsolved(), false);
+    if (announce) this.hud.toast('진행 기록을 초기화했어요.', 'info');
+  }
+
+  private powerRestored(): boolean {
+    return this.room.periods.some((p) => p.missions.some((m) => m.effect === 'power' && this.progress.isSolved(m.id)));
+  }
+
+  private updateLock(index: number, animate: boolean): void {
+    const period = this.room.periods[index];
+    const digits = period.missions.map((m) => (this.progress.isSolved(m.id) ? m.digit : null));
+    this.roomScene.setLockState(index, digits, this.progress.periodSolved(index), animate);
+  }
+
+  private drawScreen(): void {
+    const status = this.runner.status;
+    const total = this.room.periods.reduce((s, p) => s + p.missions.length, 0);
+    const lines: { text: string; color?: string }[] = [
+      { text: 'CODE LAB TERMINAL v3.14', color: '#bfffd8' },
+      { text: '──────────────────────', color: '#2f7a52' },
+    ];
+    if (status === 'loading') lines.push({ text: 'Python 불러오는 중...', color: '#ffd27a' });
+    else if (status === 'error') lines.push({ text: 'Python 로드 실패!', color: '#ff7a6b' });
+    else lines.push({ text: 'Python 준비 완료' });
+    lines.push({ text: `해결한 미션: ${this.progress.solvedCount()} / ${total}` });
+    if (this.progress.escaped) lines.push({ text: '모든 잠금 해제됨', color: '#ffd27a' });
+    else lines.push({ text: `현재: ${this.notebook?.currentMission.title ?? ''}` });
+    lines.push({ text: '' });
+    lines.push({ text: this.notebookOpen ? '>>> 미션 수첩 열림' : '>>> 클릭해서 미션 수첩 열기', color: '#ffd27a' });
+    this.roomScene.screen.draw(lines, this.cursorOn);
+  }
+
+  /* ───────────── 입력 ───────────── */
+
+  private pick(clientX: number, clientY: number): THREE.Object3D | null {
+    const rect = this.canvas.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    this.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.roomScene.interactables, false);
+    return hits[0]?.object ?? null;
+  }
+
+  private handleHover(clientX: number, clientY: number): void {
+    if (!this.playing || clientX < 0) {
+      this.roomScene.setHovered(null);
+      this.hud.hideTooltip();
+      this.canvas.style.cursor = '';
+      return;
+    }
+    const object = this.pick(clientX, clientY);
+    this.roomScene.setHovered(object);
+    const interact = object?.userData.interact as Interactable | undefined;
+    if (interact) {
+      let label = interact.label;
+      if (interact.kind === 'paper' && this.progress.isCollected(interact.paperId)) label += ' · 수집함';
+      this.hud.showTooltip(label, clientX, clientY);
+      this.canvas.style.cursor = 'pointer';
+    } else {
+      this.hud.hideTooltip();
+      this.canvas.style.cursor = '';
+    }
+  }
+
+  private handleTap(clientX: number, clientY: number): void {
+    if (!this.playing) return;
+    const interact = this.pick(clientX, clientY)?.userData.interact as Interactable | undefined;
+    if (!interact) return;
+    this.hud.hideTooltip();
+    if (interact.kind === 'paper') this.openPaper(interact.paperId);
+    else if (interact.kind === 'terminal') this.setNotebook(true);
+    else if (interact.kind === 'door') this.inspectDoor();
+  }
+
+  private handleGlobalKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && this.notebookOpen && !this.paperModal.isOpen && !this.overlays.isOpen) {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('.cm-editor')) this.setNotebook(false);
+    }
+  };
+
+  private inspectDoor(): void {
+    if (this.progress.escaped) {
+      this.overlays.escaped(() => undefined);
+      return;
+    }
+    const lines = this.room.periods.map((p, i) => {
+      const solved = p.missions.filter((m) => this.progress.isSolved(m.id)).length;
+      return `${p.lockName} ${this.progress.periodSolved(i) ? '열림' : `${solved}/${p.missions.length}`}`;
+    });
+    this.hud.toast(`문이 잠겨 있다 — ${lines.join(' · ')}`, 'info', 4000);
+  }
+
+  private toggleNotebook(): void {
+    this.setNotebook(!this.notebookOpen);
+  }
+
+  private setNotebook(open: boolean): void {
+    this.notebookOpen = open;
+    this.app.classList.toggle('notebook-open', open);
+    this.notebook.root.setAttribute('aria-hidden', String(!open));
+    this.notebook.root.toggleAttribute('inert', !open);
+    this.hud.notebookButton.setAttribute('aria-expanded', String(open));
+    this.drawScreen();
+    if (open) {
+      this.notebook.refresh();
+      this.audio.paper();
+    }
+  }
+
+  private openPaper(paperId: string): void {
+    const paper = this.room.papers.find((p) => p.id === paperId);
+    if (!paper) return;
+    this.audio.paper();
+    this.paperModal.show(paper, this.progress.isCollected(paperId), () => this.collectPaper(paperId));
+  }
+
+  private collectPaper(paperId: string): void {
+    const paper = this.room.papers.find((p) => p.id === paperId);
+    if (!paper || !this.progress.collect(paperId)) return;
+    this.roomScene.setPaperCollected(paperId, true);
+    this.audio.collect();
+    this.hud.refresh();
+    this.notebook.refresh();
+    const vars = Object.keys(paper.variables ?? {});
+    if (vars.length) {
+      const shown = vars.length > 3 ? `${vars.slice(0, 3).join(', ')} 외 ${vars.length - 3}개` : vars.join(', ');
+      this.hud.toast(`'${paper.title}' 수집! 이제 변수 ${shown}을(를) 쓸 수 있어요.`, 'success');
+    } else {
+      this.hud.toast(`'${paper.title}' 수집!`, 'success');
+    }
+  }
+
+  /* ───────────── Python 실행 ───────────── */
+
+  private blockIfMissing(mission: MissionDef): boolean {
+    const missing = this.progress.missingPapers(mission);
+    if (!missing.length) return false;
+    this.notebook.clearConsole();
+    this.notebook.print('warn', `이 미션에 필요한 자료를 아직 ${missing.length}개 찾지 못했어요. 방을 둘러보고 종이를 수집하세요.\n단서: ${mission.clue}`, '자료가 부족해요');
+    this.audio.error();
+    return true;
+  }
+
+  private async runCode(mission: MissionDef, code: string): Promise<void> {
+    if (this.blockIfMissing(mission)) return;
+    this.notebook.setBusy(true);
+    this.notebook.clearConsole();
+    this.notebook.markErrorLine(null);
+    this.audio.run();
+    try {
+      const result = await this.runner.run(buildSetup(this.room, mission), code);
+      this.notebook.print('out', result.stdout, '출력');
+      this.notebook.printFigures(result.figures);
+      if (result.error) {
+        this.notebook.printError(explainError(result.error));
+        this.audio.error();
+      }
+    } finally {
+      this.notebook.setBusy(false);
+    }
+  }
+
+  private async submitCode(mission: MissionDef, code: string): Promise<void> {
+    if (this.progress.isSolved(mission.id) || this.blockIfMissing(mission)) return;
+    this.notebook.setBusy(true);
+    this.notebook.clearConsole();
+    this.notebook.markErrorLine(null);
+    this.notebook.print('muted', '채점 중… 숨은 시험 데이터로도 검사하고 있어요.');
+    this.progress.recordAttempt(mission.id);
+    let outcome: CheckOutcome;
+    try {
+      outcome = await checkMission(this.runner, this.room, mission, code);
+    } finally {
+      this.notebook.setBusy(false);
+    }
+    this.notebook.clearConsole();
+    this.reportOutcome(mission, outcome);
+  }
+
+  private reportOutcome(mission: MissionDef, outcome: CheckOutcome): void {
+    if (outcome.status === 'internal') {
+      this.notebook.print('error', outcome.message, '채점 오류 (선생님께 알려 주세요)');
+      return;
+    }
+    this.notebook.print('out', outcome.result.stdout, '출력');
+    this.notebook.printFigures(outcome.result.figures);
+    switch (outcome.status) {
+      case 'error':
+        if (outcome.result.error) this.notebook.printError(explainError(outcome.result.error));
+        if (outcome.result.error?.stage === 'harness') {
+          this.notebook.print('warn', '내 코드는 실행됐지만, 함수 검사 단계에서 오류가 났어요. 함수 이름과 매개변수를 확인하세요.');
+        }
+        this.audio.error();
+        break;
+      case 'requirement':
+        this.notebook.print('warn', outcome.message, '필수 문법 조건');
+        this.audio.wrong();
+        break;
+      case 'mismatch':
+        this.notebook.print(
+          'warn',
+          `${outcome.lineNumber}번째 줄이 정답과 달라요.\n내 출력: \`${outcome.got}\`\n` +
+            (outcome.gotLines !== outcome.expectedLines
+              ? `정답은 ${outcome.expectedLines}줄을 출력해야 하는데, 지금은 ${outcome.gotLines}줄이에요.`
+              : '계산 과정과 출력 형식(띄어쓰기, 순서)을 다시 확인하세요.'),
+          '아직 열리지 않아요',
+        );
+        this.audio.wrong();
+        break;
+      case 'hidden':
+        this.notebook.print(
+          'warn',
+          outcome.errored
+            ? `종이의 데이터로는 맞았지만, 숨은 시험 데이터 ${outcome.variant}번에서 오류가 났어요. 다른 값에서도 작동하도록 고쳐 보세요.`
+            : `종이의 데이터로는 맞았지만, 숨은 시험 데이터 ${outcome.variant}번에서 결과가 달라요.\n답을 직접 적지 말고, 변수를 사용해 계산하도록 코드를 만드세요.`,
+          '거의 다 왔어요!',
+        );
+        this.audio.wrong();
+        break;
+      case 'pass':
+        this.handleSolved(mission);
+        break;
+    }
+  }
+
+  private handleSolved(mission: MissionDef): void {
+    const periodIndex = this.room.periods.findIndex((p) => p.missions.includes(mission));
+    const period = this.room.periods[periodIndex];
+    const wasEscaped = this.progress.escaped;
+    this.progress.solve(mission.id);
+    this.audio.success();
+    this.notebook.print('success', `정답! ${period.lockName}에 숫자 **${mission.digit}**이(가) 켜졌어요.`, '미션 해결');
+    if (!this.progress.periodSolved(periodIndex)) this.notebook.offerNext();
+    this.updateLock(periodIndex, true);
+    if (mission.effect === 'power') {
+      this.roomScene.setPower(true, true);
+      this.hud.toast('전원이 복구되어 방이 밝아졌다!', 'success');
+    }
+    this.hud.refresh();
+    this.notebook.refresh();
+    this.drawScreen();
+
+    const periodDone = this.progress.periodSolved(periodIndex);
+    if (this.progress.escaped && !wasEscaped) {
+      this.playEscape();
+    } else if (periodDone) {
+      this.playLockOpen(periodIndex);
+    } else {
+      this.hud.toast(`${mission.title} 해결! (${period.label} ${period.missions.filter((m) => this.progress.isSolved(m.id)).length}/${period.missions.length})`, 'success');
+    }
+  }
+
+  private playLockOpen(periodIndex: number): void {
+    const period = this.room.periods[periodIndex];
+    const prevFov = this.look.fovTarget;
+    this.look.lookAtPoint(DOOR_LOOK);
+    this.look.setFov(42);
+    window.setTimeout(() => this.audio.lockOpen(), 250);
+    window.setTimeout(() => {
+      this.overlays.periodComplete(period, () => {
+        this.look.setFov(prevFov > 50 ? prevFov : 62);
+        const next = this.notebook.firstUnsolved();
+        this.notebook.selectMission(next, false);
+      });
+    }, 1900);
+  }
+
+  private playEscape(): void {
+    this.setNotebook(false);
+    this.look.lookAtPoint(DOOR_LOOK);
+    this.look.setFov(48);
+    window.setTimeout(() => this.audio.lockOpen(), 250);
+    window.setTimeout(() => {
+      this.roomScene.openDoor(true);
+      this.audio.door();
+    }, 1700);
+    window.setTimeout(() => {
+      this.look.setFov(62);
+      this.overlays.escaped(() => undefined);
+    }, 4300);
+  }
+
+  /* ───────────── 테스트 훅 / 진단 ───────────── */
+
+  private installTestHooks(): void {
+    window.__THREE_GAME_TEST_HOOKS__ = {
+      seed: () => undefined,
+      setState: async (name: string) => {
+        const known = ['intro', 'active-play', 'notebook', 'paper', 'complete'];
+        if (!known.includes(name)) throw new Error(`Unknown test state: ${name}`);
+        if (name !== 'intro' && this.overlays.isOpen) {
+          this.overlays.close();
+          this.progress.start(this.progress.playerName || '테스트');
+          this.playing = true;
+        }
+        this.paperModal.close();
+        this.setNotebook(name === 'notebook');
+        if (name === 'paper') this.openPaper('visitor_log');
+        if (name === 'complete') {
+          for (const paper of this.room.papers) if (!paper.decoy) this.progress.collect(paper.id);
+          for (const p of this.room.periods) for (const m of p.missions) this.progress.solve(m.id);
+          this.restoreState();
+          this.roomScene.openDoor(false);
+          this.roomScene.update(0.016, true);
+        }
+        this.look.lookAt(0, -0.02, true);
+        this.look.update(1);
+        this.render();
+        return { state: name };
+      },
+      setPausedForScreenshot: (paused: boolean) => {
+        this.pausedForScreenshot = paused;
+      },
+      setReducedMotion: (enabled: boolean) => {
+        this.reducedMotion = enabled;
+      },
+      hideDebugUi: () => undefined,
+    };
+
+    if (import.meta.env.DEV || new URLSearchParams(location.search).has('test')) {
+      window.__PY_ESCAPE__ = {
+        verifyAll: async () => {
+          const results: Record<string, string> = {};
+          for (const period of this.room.periods) {
+            for (const mission of period.missions) {
+              const outcome = await checkMission(this.runner, this.room, mission, mission.solution);
+              results[mission.id] = outcome.status;
+              const starter = await checkMission(this.runner, this.room, mission, mission.starter);
+              results[`${mission.id}:starter`] = starter.status;
+            }
+          }
+          return results;
+        },
+        runRaw: (setup: string, code: string) => this.runner.run(setup, code),
+        look: (yaw: number, pitch: number, fov?: number) => {
+          this.look.lookAt(yaw, pitch, true);
+          if (fov) {
+            this.camera.fov = fov;
+            this.look.setFov(fov);
+            this.camera.updateProjectionMatrix();
+          }
+        },
+        projectPaper: (id: string) => {
+          const pos = this.roomScene.paperWorldPosition(id);
+          if (!pos) return null;
+          const p = pos.project(this.camera);
+          const rect = this.canvas.getBoundingClientRect();
+          return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height, visible: p.z < 1 };
+        },
+        lookAtPaper: (id: string) => {
+          const pos = this.roomScene.paperWorldPosition(id);
+          if (pos) this.look.lookAtPoint(pos, true);
+        },
+      };
+    }
+  }
+
+  private publishDiagnostics(): void {
+    const info = this.renderer.info;
+    window.__THREE_GAME_DIAGNOSTICS__ = {
+      frame: this.frame,
+      elapsed: this.progress.activeMs / 1000,
+      score: this.progress.solvedCount(),
+      targetScore: this.room.periods.reduce((s, p) => s + p.missions.length, 0),
+      complete: this.progress.escaped,
+      runner: this.runner.status,
+      collected: this.progress.collected.length,
+      notebookOpen: this.notebookOpen,
+      doorProgress: this.roomScene.doorProgress,
+      camera: { yaw: this.look.yaw, pitch: this.look.pitch, fov: this.camera.fov },
+      renderer: {
+        calls: info.render.calls,
+        triangles: info.render.triangles,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+      },
+      canvas: {
+        clientWidth: this.canvas.clientWidth,
+        clientHeight: this.canvas.clientHeight,
+        width: this.canvas.width,
+        height: this.canvas.height,
+        dpr: Math.min(window.devicePixelRatio || 1, 2),
+      },
+    };
+  }
+}
