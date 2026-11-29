@@ -1,3 +1,4 @@
+import { ROOMS } from '../content/rooms';
 import type { PeriodDef, RoomDef } from '../content/types';
 import type { Progress } from '../state/Progress';
 import { formatDuration, h } from './dom';
@@ -48,7 +49,7 @@ export class Overlays {
     this.root.hidden = false;
     requestAnimationFrame(() => {
       const first = this.panel.querySelector<HTMLElement>('input, .btn-primary, .btn');
-      (first ?? this.panel).focus();
+      (first ?? this.panel).focus({ preventScroll: true });
     });
   }
 
@@ -74,6 +75,7 @@ export class Overlays {
       'intro',
       '게임 시작',
       false,
+      this.roomPicker(),
       h('p', { class: 'eyebrow' }, this.room.subtitle),
       h('h1', {}, this.room.title),
       h('div', { class: 'intro-story' }, this.room.intro.map((line) => h('p', {}, line))),
@@ -97,7 +99,39 @@ export class Overlays {
             ]
           : h('button', { class: 'btn btn-primary', type: 'button', onClick: () => start(false) }, '탈출 시작'),
       ),
-      h('p', { class: 'fine' }, '진행 기록은 이 브라우저에 저장됩니다. 처음 시작할 때 Python(약 10MB)을 내려받습니다.'),
+      h('p', { class: 'fine' }, `차시는 미션 수첩에서 원하는 순서로 골라 풀 수 있어요. 진행 기록은 이 브라우저에 코스별로 저장됩니다. ${this.room.downloadNote}`),
+    );
+  }
+
+  /** 학습 코스(방) 선택. 다른 코스를 고르면 주소의 ?room= 을 바꿔 다시 불러옵니다. */
+  private roomPicker(): HTMLElement | null {
+    if (ROOMS.length < 2) return null;
+    return h(
+      'div',
+      { class: 'room-picker', role: 'group', 'aria-label': '학습 코스 선택' },
+      ROOMS.map((room) => {
+        const current = room.id === this.room.id;
+        const total = room.periods.reduce((s, p) => s + p.missions.length, 0);
+        const solved = savedSolvedCount(room.id);
+        return h(
+          'button',
+          {
+            class: `room-card${current ? ' active' : ''}`,
+            type: 'button',
+            'aria-pressed': String(current),
+            onClick: () => {
+              if (current) return;
+              const params = new URLSearchParams(location.search);
+              params.set('room', room.id);
+              location.search = params.toString();
+            },
+          },
+          h('span', { class: 'room-level' }, room.level),
+          h('strong', { class: 'room-name' }, room.subtitle),
+          h('span', { class: 'room-summary' }, room.summary),
+          h('span', { class: 'room-progress' }, solved ? `${solved}/${total} 해결` : `미션 ${total}개`),
+        );
+      }),
     );
   }
 
@@ -208,5 +242,15 @@ export class Overlays {
       h('p', { class: 'fine' }, date),
       h('div', { class: 'dialog-actions' }, h('button', { class: 'btn btn-primary', type: 'button', onClick: () => this.close() }, '방 둘러보기')),
     );
+  }
+}
+
+function savedSolvedCount(roomId: string): number {
+  try {
+    const raw = localStorage.getItem(`python-escape:${roomId}`);
+    if (!raw) return 0;
+    return Object.keys((JSON.parse(raw) as { solved?: Record<string, unknown> }).solved ?? {}).length;
+  } catch {
+    return 0;
   }
 }

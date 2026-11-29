@@ -88,7 +88,7 @@ function renderBlock(block: PaperBlock): HTMLElement {
     case 'rule':
       return h('ul', { class: 'paper-rule' }, block.items.map((item) => h('li', {}, item)));
     case 'code':
-      return h('pre', { class: 'paper-code' }, block.text);
+      return h('pre', { class: `paper-code${block.scroll ? ' scroll' : ''}`, tabindex: block.scroll ? '0' : undefined }, block.text);
     case 'table':
       return h(
         'div',

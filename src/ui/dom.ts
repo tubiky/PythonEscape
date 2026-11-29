@@ -13,7 +13,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     else if (key.startsWith('on') && typeof value === 'function') {
       el.addEventListener(key.slice(2).toLowerCase(), value as EventListener);
     } else if (key === 'style' && typeof value === 'object') {
-      Object.assign(el.style, value);
+      // CSS 사용자 정의 속성(--lock 등)은 Object.assign으로 적용되지 않아 setProperty를 씁니다.
+      for (const [prop, v] of Object.entries(value as Record<string, string>)) {
+        if (prop.startsWith('--')) el.style.setProperty(prop, v);
+        else (el.style as unknown as Record<string, string>)[prop] = v;
+      }
     } else if (value === true) el.setAttribute(key, '');
     else el.setAttribute(key, String(value));
   }

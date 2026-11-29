@@ -82,6 +82,21 @@ export function explainError(error: PyError): ExplainedError {
     return explain('자료형 오류', '이 연산에 사용할 수 없는 종류의 값이 쓰였어요.');
   }
   if (type === 'ValueError') {
+    if (/truth value of a (Series|DataFrame) is ambiguous/.test(message)) {
+      return explain(
+        'pandas 조건에는 and / or를 쓸 수 없어요',
+        '여러 조건은 `(조건1) & (조건2)`, `(조건1) | (조건2)`처럼 각 조건을 괄호로 감싸고 `&`, `|`로 묶으세요. `if 시리즈:`처럼 Series를 바로 조건에 넣어도 이 오류가 나요.',
+      );
+    }
+    if (/cannot convert float NaN to integer|Cannot convert non-finite values/.test(message)) {
+      return explain('빈 값(NaN)은 정수로 바꿀 수 없어요', '`fillna()`로 빈칸을 먼저 채운 뒤 `int()`나 `astype(int)`를 쓰세요.');
+    }
+    if (/Length of values|Length mismatch|must be the same length|shape mismatch/.test(message)) {
+      return explain('데이터 길이가 맞지 않아요', 'x와 y, 또는 열에 넣는 값의 개수가 같은지 확인하세요.');
+    }
+    if (/could not convert string to float/.test(message)) {
+      return explain('숫자로 바꿀 수 없는 글자예요', '`astype(float)`나 `float()`에 숫자가 아닌 글자가 들어갔어요. 문자열을 `split()`으로 제대로 나눴는지 확인하세요.');
+    }
     if (/invalid literal for int/.test(message)) {
       return explain('숫자로 바꿀 수 없는 글자예요', '`int()` 안의 문자열에 숫자가 아닌 글자(예: "-", 영문)가 섞여 있어요. 슬라이싱 범위를 확인하세요.');
     }
@@ -91,12 +106,28 @@ export function explainError(error: PyError): ExplainedError {
     return explain('인덱스 범위를 벗어났어요', '인덱스는 0부터 (길이 - 1)까지예요. `len()`으로 길이를 확인하세요.');
   }
   if (type === 'KeyError') {
-    return explain(`딕셔너리에 ${message} 키가 없어요`, '키 이름의 철자와 따옴표를 확인하세요.');
+    return explain(
+      `${message} 이(가) 없어요`,
+      '딕셔너리라면 키 이름을, DataFrame이라면 열 이름의 철자를 확인하세요. 열 이름 목록은 `print(df.columns)`로 볼 수 있어요.',
+    );
+  }
+  if (type === 'MergeError') {
+    return explain('표를 합칠 수 없어요', '`merge(…, on="열 이름")`의 열이 두 표에 모두 있는지 확인하세요.');
   }
   if (type === 'ZeroDivisionError') {
     return explain('0으로 나눌 수 없어요', '나누는 값이 0이 되지 않는지 확인하세요.');
   }
   if (type === 'AttributeError') {
+    if (/'(Series|DataFrame)' object has no attribute '(\w+)'/.test(message)) {
+      const name = /has no attribute '(\w+)'/.exec(message)?.[1];
+      return explain(
+        `pandas에 '${name}' 기능이 없어요`,
+        '메서드 이름 철자를 확인하세요. 열 이름이라면 `df.열이름` 대신 `df["열이름"]`으로 쓰는 것이 안전해요. 문자열 메서드는 `.str.strip()`처럼 `.str`을 거쳐야 해요.',
+      );
+    }
+    if (/Can only use \.str accessor|Can only use \.dt accessor/.test(message)) {
+      return explain('.str / .dt를 쓸 수 없는 열이에요', '`.str`은 문자열 열, `.dt`는 날짜 열에서만 써요. 날짜는 `pd.to_datetime()`으로 먼저 바꾸세요.');
+    }
     return explain('없는 기능(메서드)을 사용했어요', '점(.) 뒤의 이름이 맞는지, 그 자료형에서 쓸 수 있는 메서드인지 확인하세요.');
   }
   if (type === 'ModuleNotFoundError') {

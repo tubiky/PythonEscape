@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { CODE_LAB } from '../src/content/rooms/codeLab';
+import { DATA_LAB } from '../src/content/rooms/dataLab';
 
 const room = CODE_LAB;
 
-async function startGame(page: Page) {
-  await page.goto('./?test');
+async function startGame(page: Page, roomId = CODE_LAB.id) {
+  await page.goto(`./?test&room=${roomId}`);
   await page.fill('#player-name', '테스트 학생');
   await page.getByRole('button', { name: '탈출 시작' }).click();
   await page.waitForFunction(() => window.__THREE_GAME_DIAGNOSTICS__?.runner === 'ready', null, { timeout: 120_000 });
@@ -39,15 +40,15 @@ async function typeCode(page: Page, code: string) {
   await page.keyboard.insertText(code);
 }
 
-test('9개 미션을 모두 풀어 탈출한다', async ({ page }, testInfo) => {
-  test.setTimeout(300_000);
+for (const room of [CODE_LAB, DATA_LAB]) test(`${room.level}: 9개 미션을 모두 풀어 탈출한다`, async ({ page }, testInfo) => {
+  test.setTimeout(420_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
 
-  await startGame(page);
+  await startGame(page, room.id);
 
   for (const [periodIndex, period] of room.periods.entries()) {
     for (const [missionIndex, mission] of period.missions.entries()) {
@@ -65,7 +66,13 @@ test('9개 미션을 모두 풀어 탈출한다', async ({ page }, testInfo) => 
 
       await typeCode(page, mission.solution);
       await page.getByRole('button', { name: '▶ 실행' }).click();
-      await expect(page.locator('.console-block.out pre')).not.toHaveText('(출력 없음)', { timeout: 20_000 });
+      if (mission.harness?.includes('__chart_summary')) {
+        // 그래프 미션: 실행하면 그림이 나온다
+        await expect(page.locator('.console-figure')).toBeVisible({ timeout: 30_000 });
+        if (mission.id === 'signal') await page.screenshot({ path: testInfo.outputPath('signal-figure.png') });
+      } else {
+        await expect(page.locator('.console-block.out pre')).not.toHaveText('(출력 없음)', { timeout: 20_000 });
+      }
       await page.getByRole('button', { name: '제출하기' }).click();
       await expect(page.locator('.console-block.success')).toBeVisible({ timeout: 20_000 });
 
@@ -88,10 +95,66 @@ test('9개 미션을 모두 풀어 탈출한다', async ({ page }, testInfo) => 
   expect(diag.doorProgress).toBeGreaterThan(0.95);
   await page.screenshot({ path: testInfo.outputPath('escaped.png') });
 
-  // 새로고침해도 진행이 유지된다
+  // 새로고침해도 진행이 유지되고, 시작 화면의 코스 카드에도 표시된다
   await page.reload();
   await expect(page.getByRole('button', { name: /이어하기 \(9\/9\)/ })).toBeVisible();
+  await expect(page.locator('.room-card.active')).toContainText('9/9 해결');
   expect(errors).toEqual([]);
+});
+
+test('시작 화면에서 학습 코스를 고를 수 있다', async ({ page }) => {
+  await page.goto('./?test');
+  await expect(page.locator('.room-card.active')).toContainText('기초 문법');
+  await page.locator('.room-card', { hasText: 'pandas' }).click();
+  await expect(page).toHaveURL(/room=data-lab/);
+  await expect(page.locator('h1')).toHaveText(DATA_LAB.title);
+  await expect(page.locator('.room-card.active')).toContainText('심화');
+});
+
+test('심화: pandas 실수는 알기 쉽게 설명하고, 그래프는 데이터까지 채점한다', async ({ page }) => {
+  test.setTimeout(240_000);
+  await startGame(page, DATA_LAB.id);
+  const check = (id: string, code: string) => page.evaluate(([i, c]) => window.__PY_ESCAPE__!.checkCode(i, c), [id, code] as const);
+
+  // and로 조건을 묶으면 한국어 설명이 나온다 (실제 화면에서)
+  await collectPaper(page, 'weather_log');
+  await collectPaper(page, 'alert_manual');
+  await setNotebook(page, true);
+  await page.locator('.period-tab').nth(0).click();
+  await page.locator('.mission-chip').nth(2).click();
+  await typeCode(page, 'import io\nimport pandas as pd\ndf = pd.read_csv(io.StringIO(weather_csv))\nprint(df[(df["rain"] >= 30) and (df["humidity"] >= 85)])');
+  await page.getByRole('button', { name: '▶ 실행' }).click();
+  await expect(page.locator('.console-block.error')).toContainText('and / or', { timeout: 30_000 });
+
+  // 열대야 0일인 관측소를 빠뜨리면 (value_counts 함정) 틀린다
+  const valueCounts = `import io
+import pandas as pd
+df = pd.read_csv(io.StringIO(weather_csv))
+for name, n in df[df["tmin"] >= 25]["station"].value_counts().sort_index().items():
+    print(f"{name}: {n}일")
+df["range"] = df["tmax"] - df["tmin"]
+row = df.loc[df["range"].idxmax()]
+print(f"최대 일교차: {row['date']} {row['station']} {row['range']:.1f}")`;
+  expect(await check('tropical', valueCounts)).toMatch(/^mismatch@2/);
+
+  // 날짜 정렬 없이 그린 선 그래프는 데이터 순서가 달라 틀린다
+  const trend = DATA_LAB.periods[2].missions[0];
+  expect(await check('trend', trend.solution.replace('.sort_values("date")', ''))).toMatch(/^mismatch/);
+  // 범례를 빼면 필수 조건에서 걸린다
+  expect(await check('trend', trend.solution.replace('plt.legend()', ''))).toBe('requirement');
+  // 가로 막대를 내림차순으로 넘기면 맨 위가 가장 적게 팔린 상품이 되어 틀린다
+  const dashboard = DATA_LAB.periods[2].missions[1];
+  expect(await check('dashboard', dashboard.solution.replace('qty = df.groupby("item")["qty"].sum().sort_values()', 'qty = df.groupby("item")["qty"].sum().sort_values(ascending=False)'))).toMatch(/^mismatch/);
+  // 잡음을 걸러내지 않은 산점도는 틀린다
+  const signal = DATA_LAB.periods[2].missions[2];
+  expect(await check('signal', signal.solution.replace('points[points["power"] >= 0.6]', 'points'))).toMatch(/^mismatch/);
+  // 정답 값을 직접 적으면 숨은 데이터에서 걸린다
+  const out = await page.evaluate(() => window.__PY_ESCAPE__!.runMission('ledger'));
+  const hardcoded = out.stdout.trim().split('\n').map((line) => `print(${JSON.stringify(line)})`).join('\n');
+  expect(await check('ledger', `import pandas as pd\npd.DataFrame(menu).merge(pd.DataFrame(menu)).groupby("item")\n${hardcoded}`)).toBe('hidden');
+  // 그래프 제목의 한글이 □로 깨지지 않도록 글꼴이 등록되어 있다
+  const font = await page.evaluate(() => window.__PY_ESCAPE__!.runRaw('', 'import matplotlib.pyplot as plt\nprint(plt.rcParams["font.family"][0])'));
+  expect((font as { stdout: string }).stdout.trim()).toBe("NanumGothic");
 });
 
 test('오류 설명, 무한 반복 차단, 하드코딩 감지', async ({ page }) => {

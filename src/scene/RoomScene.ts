@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { PaperDef, RoomDef } from '../content/types';
 import {
   LockFaceCanvas, ScreenCanvas, cardboardTexture, clockTexture, corkTexture, exitSignTexture,
-  paperTexture, plasterTexture, whiteboardTexture, woodFloorTexture,
+  paperTexture, plasterTexture, radarPosterTexture, whiteboardTexture, woodFloorTexture,
 } from './textures';
 
 export const ROOM = { halfX: 4, halfZ: 3.5, height: 3.2 };
@@ -57,6 +57,7 @@ export class RoomScene {
   private readonly pendantBulb: THREE.MeshStandardMaterial;
   private readonly ambient: THREE.HemisphereLight;
   private readonly monitorGlow: THREE.PointLight;
+  private readonly anemometer = new THREE.Group();
   private hovered: PaperObject | null = null;
   private doorOpen = 0;
   private doorOpening = false;
@@ -94,6 +95,7 @@ export class RoomScene {
     this.buildSouthWall();
     this.buildNorthFurniture();
     this.buildCeiling();
+    if (this.room.theme.props === 'observatory') this.buildObservatoryProps();
     this.buildPapers();
 
     this.outsideLight = new THREE.Mesh(
@@ -180,6 +182,7 @@ export class RoomScene {
     this.pendantBulb.emissiveIntensity = 2.2 * this.powerLevel * flicker;
     this.ambient.intensity = 0.25 + 0.4 * this.powerLevel;
     this.monitorGlow.intensity = 1.1 + (reducedMotion ? 0 : Math.sin(this.time * 2) * 0.1);
+    if (!reducedMotion) this.anemometer.rotation.y += delta * 1.6;
 
     for (const lock of this.locks) {
       if (!lock.open) continue;
@@ -222,7 +225,7 @@ export class RoomScene {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2), std('#5a2b2b', 0.95));
+    const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2), std(this.room.theme.rug, 0.95));
     rug.rotation.x = -Math.PI / 2;
     rug.position.set(0, 0.004, 0.2);
     rug.receiveShadow = true;
@@ -233,8 +236,8 @@ export class RoomScene {
     rugBorder.position.set(0, 0.006, 0.2);
     this.scene.add(rugBorder);
 
-    const wallMat = std('#ffffff', 0.92, 0, { map: plasterTexture('#cfc6b3', 5) });
-    const lowerMat = std('#3f5149', 0.7);
+    const wallMat = std('#ffffff', 0.92, 0, { map: plasterTexture(this.room.theme.wall, 5) });
+    const lowerMat = std(this.room.theme.lower, 0.7);
     const trimMat = std('#2a211a', 0.6);
 
     const addWall = (w: number, x: number, z: number, ry: number, y = height / 2, h = height) => {
@@ -527,10 +530,49 @@ export class RoomScene {
     }
     // 화이트보드
     this.scene.add(box(1.5, 0.98, 0.03, std('#9aa0a6', 0.4, 0.6), 2.3, 1.58, z + 0.015));
-    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.9), std('#ffffff', 0.3, 0, { map: whiteboardTexture() }));
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.9), std('#ffffff', 0.3, 0, { map: whiteboardTexture(this.room.theme.props) }));
     board.position.set(2.3, 1.58, z + 0.032);
     this.scene.add(board);
     this.scene.add(box(0.6, 0.03, 0.06, std('#9aa0a6', 0.4, 0.6), 2.3, 1.1, z + 0.05));
+  }
+
+  /** 기상 관측소 소품: 풍속계, 레이더 포스터, 우량계 */
+  private buildObservatoryProps(): void {
+    const metal = std('#c9ced4', 0.3, 0.9);
+    // 선반 위 풍속계 (컵 3개가 천천히 돎)
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 10), metal);
+    mast.position.set(-2.25, 2.35, 3.2);
+    this.scene.add(mast);
+    this.anemometer.position.set(-2.25, 2.6, 3.2);
+    const cup = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), std('#e2e6ea', 0.35, 0.6, { side: THREE.DoubleSide }));
+    for (let i = 0; i < 3; i += 1) {
+      const arm = new THREE.Group();
+      arm.rotation.y = (i * Math.PI * 2) / 3;
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.18, 6), metal);
+      rod.rotation.z = Math.PI / 2;
+      rod.position.x = 0.09;
+      const c = cup.clone();
+      c.position.set(0.18, 0, 0);
+      c.rotation.x = Math.PI / 2;
+      arm.add(rod, c);
+      this.anemometer.add(arm);
+    }
+    this.scene.add(this.anemometer);
+
+    // 서쪽 벽 레이더 포스터
+    const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.63), std('#ffffff', 0.6, 0, { map: radarPosterTexture() }));
+    poster.position.set(-ROOM.halfX + 0.012, 1.75, 1.7);
+    poster.rotation.y = Math.PI / 2;
+    this.scene.add(poster);
+
+    // 남동쪽 바닥의 우량계
+    const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.5, 20), std('#dfe5e9', 0.35, 0.5));
+    gauge.position.set(3.4, 0.25, 3.0);
+    gauge.castShadow = true;
+    this.scene.add(gauge);
+    const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.06, 20, 1, true), std('#aeb6bc', 0.3, 0.8, { side: THREE.DoubleSide }));
+    funnel.position.set(3.4, 0.53, 3.0);
+    this.scene.add(funnel);
   }
 
   private buildCeiling(): void {

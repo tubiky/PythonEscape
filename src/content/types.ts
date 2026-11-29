@@ -13,7 +13,7 @@ export type PaperBlock =
   | { type: 'text'; text: string }
   | { type: 'rule'; items: string[] }
   | { type: 'table'; columns: string[]; rows: (string | number)[][]; maxHeight?: boolean }
-  | { type: 'code'; text: string }
+  | { type: 'code'; text: string; scroll?: boolean }
   | { type: 'big'; text: string };
 
 export type PaperStyle = 'sheet' | 'sticky' | 'card' | 'clipboard' | 'crumpled';
@@ -80,10 +80,29 @@ export interface PeriodDef {
   missions: MissionDef[];
 }
 
+/** 방 분위기 (벽·바닥 색, 소품 세트) */
+export interface RoomTheme {
+  wall: string;
+  lower: string;
+  rug: string;
+  props: 'lab' | 'observatory';
+  /** 책상 위 터미널 화면 제목 */
+  terminal: string;
+}
+
 export interface RoomDef {
   id: string;
   title: string;
   subtitle: string;
+  /** 방 선택 화면에 보이는 수준 (예: 입문, 심화) */
+  level: string;
+  /** 방 선택 화면 한 줄 설명 */
+  summary: string;
+  theme: RoomTheme;
+  /** 방에 들어갈 때 미리 내려받을 Python 패키지 */
+  packages?: string[];
+  /** 시작 화면에 보이는 다운로드 안내 */
+  downloadNote: string;
   intro: string[];
   periods: PeriodDef[];
   papers: PaperDef[];

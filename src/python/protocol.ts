@@ -27,7 +27,17 @@ export interface WorkerRequest {
   harness: string;
 }
 
+/** 워커를 띄운 직후 한 번 보내는 설정 */
+export interface WorkerInit {
+  type: 'init';
+  /** 미리 내려받을 패키지 (예: pandas, matplotlib) */
+  packages: string[];
+  /** matplotlib 한글 글꼴 주소 (절대 URL) */
+  fontUrl: string | null;
+}
+
 export type WorkerResponse =
   | { type: 'ready' }
+  | { type: 'progress'; message: string }
   | { type: 'load-error'; message: string }
   | { type: 'result'; id: number; result: RunResult };

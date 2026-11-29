@@ -106,7 +106,7 @@ export class Notebook {
       running: '실행 중…',
       error: 'Python 로드 실패',
     };
-    this.statusPill.textContent = labels[status];
+    this.statusPill.textContent = status === 'loading' && detail ? detail : labels[status];
     this.statusPill.dataset.status = status;
     if (status === 'error') {
       this.print('error', `Python 실행기를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침 해 주세요.\n${detail ?? ''}`);

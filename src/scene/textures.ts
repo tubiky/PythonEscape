@@ -111,10 +111,37 @@ export function cardboardTexture(seed: number): THREE.CanvasTexture {
   return toTexture(canvas);
 }
 
-export function whiteboardTexture(): THREE.CanvasTexture {
+export function whiteboardTexture(props: 'lab' | 'observatory' = 'lab'): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 330);
   ctx.fillStyle = '#f4f6f6';
   ctx.fillRect(0, 0, 512, 330);
+  if (props === 'observatory') {
+    // 손으로 그린 기온 그래프와 메모
+    ctx.strokeStyle = 'rgba(40,40,40,0.6)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(250, 40);
+    ctx.lineTo(250, 220);
+    ctx.lineTo(490, 220);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,50,40,0.7)';
+    ctx.beginPath();
+    [[262, 170], [300, 140], [338, 150], [376, 100], [414, 120], [452, 70], [480, 90]].forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(40,80,160,0.6)';
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(252, 110);
+    ctx.lineTo(490, 110);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = `24px ${MONO}`;
+    ctx.fillStyle = 'rgba(40,80,160,0.75)';
+    ctx.fillText('df.groupby(?)', 262, 270);
+    ctx.fillStyle = 'rgba(190,40,40,0.7)';
+    ctx.fillText('33℃!', 440, 104);
+    return toTexture(canvas);
+  }
   ctx.strokeStyle = 'rgba(40,80,160,0.55)';
   ctx.lineWidth = 3;
   ctx.font = `28px ${MONO}`;
@@ -400,4 +427,45 @@ export class LockFaceCanvas {
     });
     this.texture.needsUpdate = true;
   }
+}
+
+/** 벽에 붙이는 기상 레이더 포스터 */
+export function radarPosterTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(320, 420);
+  ctx.fillStyle = '#10202b';
+  ctx.fillRect(0, 0, 320, 420);
+  ctx.fillStyle = '#e8f1f5';
+  ctx.font = `bold 30px ${FONT}`;
+  ctx.fillText('기상 레이더', 24, 48);
+  const cx = 160;
+  const cy = 230;
+  ctx.strokeStyle = 'rgba(120,220,160,0.45)';
+  ctx.lineWidth = 2;
+  for (let r = 30; r <= 130; r += 33) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(cx - 135, cy);
+  ctx.lineTo(cx + 135, cy);
+  ctx.moveTo(cx, cy - 135);
+  ctx.lineTo(cx, cy + 135);
+  ctx.stroke();
+  const blobs: [number, number, number, string][] = [
+    [cx + 40, cy - 30, 42, 'rgba(60,200,90,0.55)'],
+    [cx + 55, cy - 40, 24, 'rgba(240,210,60,0.7)'],
+    [cx + 62, cy - 44, 11, 'rgba(230,60,50,0.85)'],
+    [cx - 60, cy + 50, 30, 'rgba(60,200,90,0.45)'],
+  ];
+  for (const [x, y, r, color] of blobs) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#9fb3bf';
+  ctx.font = `18px ${FONT}`;
+  ctx.fillText('강수 강도 — 약 · 중 · 강', 24, 398);
+  return toTexture(canvas);
 }

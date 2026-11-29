@@ -24,7 +24,7 @@ export class Game {
   private readonly look: LookControls;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
-  private readonly runner = new PythonRunner();
+  private readonly runner: PythonRunner;
   private readonly progress: Progress;
   private readonly audio = new AudioSystem();
   private readonly hud: Hud;
@@ -42,6 +42,11 @@ export class Game {
   private reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private readonly app: HTMLElement, private readonly canvas: HTMLCanvasElement, private readonly room: RoomDef) {
+    const wantsFont = room.packages?.includes('matplotlib') ?? false;
+    this.runner = new PythonRunner({
+      packages: room.packages,
+      fontUrl: wantsFont ? new URL('fonts/NanumGothic-subset.ttf', document.baseURI).href : null,
+    });
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = 1.0;
     this.progress = new Progress(room);
@@ -178,10 +183,10 @@ export class Game {
     const status = this.runner.status;
     const total = this.room.periods.reduce((s, p) => s + p.missions.length, 0);
     const lines: { text: string; color?: string }[] = [
-      { text: 'CODE LAB TERMINAL v3.14', color: '#bfffd8' },
+      { text: this.room.theme.terminal, color: '#bfffd8' },
       { text: '──────────────────────', color: '#2f7a52' },
     ];
-    if (status === 'loading') lines.push({ text: 'Python 불러오는 중...', color: '#ffd27a' });
+    if (status === 'loading') lines.push({ text: this.room.packages?.length ? 'Python·pandas 불러오는 중...' : 'Python 불러오는 중...', color: '#ffd27a' });
     else if (status === 'error') lines.push({ text: 'Python 로드 실패!', color: '#ff7a6b' });
     else lines.push({ text: 'Python 준비 완료' });
     lines.push({ text: `해결한 미션: ${this.progress.solvedCount()} / ${total}` });
@@ -458,7 +463,10 @@ export class Game {
         }
         this.paperModal.close();
         this.setNotebook(name === 'notebook');
-        if (name === 'paper') this.openPaper('visitor_log');
+        if (name === 'paper') {
+          const paper = this.room.papers.find((p) => p.blocks.some((b) => b.type === 'table')) ?? this.room.papers[0];
+          this.openPaper(paper.id);
+        }
         if (name === 'complete') {
           for (const paper of this.room.papers) if (!paper.decoy) this.progress.collect(paper.id);
           for (const p of this.room.periods) for (const m of p.missions) this.progress.solve(m.id);
@@ -495,6 +503,19 @@ export class Game {
           return results;
         },
         runRaw: (setup: string, code: string) => this.runner.run(setup, code),
+        /** 미션의 정답(또는 주어진 코드)을 실제 데이터(variant 0) 또는 숨은 데이터(1, 2…)로 실행 */
+        runMission: (missionId: string, code?: string, variant = 0) => {
+          const mission = this.room.periods.flatMap((p) => p.missions).find((m) => m.id === missionId);
+          if (!mission) throw new Error(`Unknown mission: ${missionId}`);
+          const overrides = variant ? mission.hiddenVariants?.[variant - 1] : undefined;
+          return this.runner.run(buildSetup(this.room, mission, overrides), code ?? mission.solution, mission.harness ?? '');
+        },
+        checkCode: async (missionId: string, code: string) => {
+          const mission = this.room.periods.flatMap((p) => p.missions).find((m) => m.id === missionId);
+          if (!mission) throw new Error(`Unknown mission: ${missionId}`);
+          const outcome = await checkMission(this.runner, this.room, mission, code);
+          return outcome.status === 'mismatch' ? `${outcome.status}@${outcome.lineNumber}: ${outcome.got}` : outcome.status;
+        },
         look: (yaw: number, pitch: number, fov?: number) => {
           this.look.lookAt(yaw, pitch, true);
           if (fov) {

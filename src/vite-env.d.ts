@@ -45,6 +45,8 @@ interface PyEscapeDevHooks {
   look(yaw: number, pitch: number, fov?: number): void;
   projectPaper(id: string): { x: number; y: number; visible: boolean } | null;
   lookAtPaper(id: string): void;
+  runMission(missionId: string, code?: string, variant?: number): Promise<import('./python/protocol').RunResult>;
+  checkCode(missionId: string, code: string): Promise<string>;
 }
 
 interface Window {

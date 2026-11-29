@@ -1,9 +1,17 @@
-import type { RunResult, WorkerRequest, WorkerResponse } from './protocol';
+import type { RunResult, WorkerInit, WorkerRequest, WorkerResponse } from './protocol';
 
 export type RunnerStatus = 'loading' | 'ready' | 'running' | 'error';
 
 const BASE_TIMEOUT_MS = 6000;
 const IMPORT_TIMEOUT_MS = 90000;
+const PRELOADED_TIMEOUT_MS = 20000;
+
+export interface RunnerOptions {
+  /** 워커 시작 시 미리 내려받을 패키지 */
+  packages?: string[];
+  /** matplotlib 한글 글꼴 주소 */
+  fontUrl?: string | null;
+}
 
 interface Pending {
   resolve: (result: RunResult) => void;
@@ -23,7 +31,7 @@ export class PythonRunner {
   private listeners = new Set<(status: RunnerStatus, detail?: string) => void>();
   private readyResolvers: Array<() => void> = [];
 
-  constructor() {
+  constructor(private readonly options: RunnerOptions = {}) {
     this.spawn();
   }
 
@@ -69,6 +77,7 @@ export class PythonRunner {
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       const message = event.data;
       if (message.type === 'ready') this.setStatus('ready');
+      else if (message.type === 'progress') this.setStatus('loading', message.message);
       else if (message.type === 'load-error') this.setStatus('error', message.message);
       else {
         const entry = this.pending.get(message.id);
@@ -82,6 +91,12 @@ export class PythonRunner {
       this.setStatus('error', event.message || 'Python 실행기를 불러오지 못했어요.');
     };
     this.worker = worker;
+    const init: WorkerInit = {
+      type: 'init',
+      packages: this.options.packages ?? [],
+      fontUrl: this.options.fontUrl ?? null,
+    };
+    worker.postMessage(init);
   }
 
   private async runNow(setup: string, code: string, harness: string): Promise<RunResult> {
@@ -90,7 +105,9 @@ export class PythonRunner {
     if (!worker) throw new Error('Python 실행기가 없습니다.');
     const id = this.nextId++;
     const hasImport = /^\s*(import|from)\s+\w/m.test(code);
-    const timeout = hasImport ? IMPORT_TIMEOUT_MS : BASE_TIMEOUT_MS;
+    // 패키지를 미리 받아 둔 경우 import는 빠르므로 무한 반복을 일찍 끊습니다.
+    const preloaded = (this.options.packages ?? []).length > 0;
+    const timeout = hasImport ? (preloaded ? PRELOADED_TIMEOUT_MS : IMPORT_TIMEOUT_MS) : BASE_TIMEOUT_MS;
     this.setStatus('running');
 
     const result = await new Promise<RunResult>((resolve) => {
