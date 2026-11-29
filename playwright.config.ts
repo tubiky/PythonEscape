@@ -27,7 +27,7 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop-chrome',
-      testMatch: /escape\.spec\.ts/,
+      testMatch: /(escape|leaderboard)\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         // devices['Desktop Chrome'] sets no channel, so Playwright launches the

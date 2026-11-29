@@ -7,6 +7,8 @@ export interface HudHandlers {
   onInventory(): void;
   onHelp(): void;
   onMenu(): void;
+  /** 리더보드가 켜져 있을 때만 [순위] 버튼을 보여 줍니다. */
+  onLeaderboard?: () => void;
 }
 
 /** 상단 표시줄: 방 이름, 자물쇠 진행, 시간, 버튼 */
@@ -42,6 +44,9 @@ export class Hud {
         this.timer,
         this.notebookButton,
         this.inventoryButton,
+        handlers.onLeaderboard
+          ? h('button', { class: 'hud-btn', type: 'button', onClick: handlers.onLeaderboard, 'aria-haspopup': 'dialog' }, '순위')
+          : null,
         h('button', { class: 'hud-btn', type: 'button', onClick: handlers.onHelp, 'aria-label': '도움말' }, '도움말'),
         h('button', { class: 'hud-btn', type: 'button', onClick: handlers.onMenu, 'aria-label': '메뉴' }, '메뉴'),
       ),

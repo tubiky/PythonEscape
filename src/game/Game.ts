@@ -5,12 +5,14 @@ import { buildSetup } from '../content/pyValue';
 import type { MissionDef, RoomDef } from '../content/types';
 import { checkMission, type CheckOutcome } from '../python/checker';
 import { explainError } from '../python/errors';
+import { LeaderboardClient } from '../leaderboard/LeaderboardClient';
 import { PythonRunner } from '../python/PythonRunner';
 import { LookControls } from '../scene/LookControls';
 import { RoomScene, type Interactable } from '../scene/RoomScene';
 import { Progress } from '../state/Progress';
 import { AudioSystem } from '../systems/AudioSystem';
 import { Hud } from '../ui/Hud';
+import { LeaderboardView } from '../ui/LeaderboardView';
 import { Notebook } from '../ui/Notebook';
 import { Overlays } from '../ui/Overlays';
 import { PaperModal } from '../ui/PaperModal';
@@ -27,6 +29,7 @@ export class Game {
   private readonly runner: PythonRunner;
   private readonly progress: Progress;
   private readonly audio = new AudioSystem();
+  private readonly leaderboard = new LeaderboardClient();
   private readonly hud: Hud;
   private readonly notebook: Notebook;
   private readonly paperModal = new PaperModal();
@@ -65,6 +68,7 @@ export class Game {
       onInventory: () => this.overlays.inventory((id) => this.openPaper(id)),
       onHelp: () => this.overlays.help(),
       onMenu: () => this.overlays.menu(() => this.resetProgress()),
+      onLeaderboard: this.leaderboard.enabled ? () => this.openLeaderboard() : undefined,
     });
 
     this.notebook = new Notebook(room, this.progress, {
@@ -104,7 +108,13 @@ export class Game {
         this.hud.toast('드래그로 방을 둘러보고, 종이를 클릭해 단서를 모으세요.', 'info', 5000);
         window.setTimeout(() => this.hud.toast('책상 위 모니터(터미널)를 클릭하면 미션 수첩이 열려요.', 'info', 5000), 1800);
       }
-    });
+      if (this.leaderboard.enabled) {
+        if (!this.progress.playerName) {
+          window.setTimeout(() => this.hud.toast('닉네임 없이 시작해서 순위에는 오르지 않아요.', 'warn', 5000), 3600);
+        }
+        void this.leaderboard.flush();
+      }
+    }, this.leaderboard.enabled);
   }
 
   dispose(): void {
@@ -396,6 +406,7 @@ export class Game {
     const period = this.room.periods[periodIndex];
     const wasEscaped = this.progress.escaped;
     this.progress.solve(mission.id);
+    this.reportSolve(mission);
     this.audio.success();
     this.notebook.print('success', `정답! ${period.lockName}에 숫자 **${mission.digit}**이(가) 켜졌어요.`, '미션 해결');
     if (!this.progress.periodSolved(periodIndex)) this.notebook.offerNext();
@@ -416,6 +427,31 @@ export class Game {
     } else {
       this.hud.toast(`${mission.title} 해결! (${period.label} ${period.missions.filter((m) => this.progress.isSolved(m.id)).length}/${period.missions.length})`, 'success');
     }
+  }
+
+  /** 해결 기록을 리더보드에 보냅니다. 실패해도 게임은 그대로 진행되고, 기록은 다음에 다시 보냅니다. */
+  private reportSolve(mission: MissionDef): void {
+    if (!this.leaderboard.enabled || !this.progress.playerName) return;
+    void this.leaderboard
+      .submit({
+        room: this.room.id,
+        mission: mission.id,
+        nickname: this.progress.playerName,
+        solvedAt: this.progress.solvedAt(mission.id) ?? Date.now(),
+        attempts: this.progress.attempts(mission.id),
+        hints: this.progress.hintsShown(mission.id),
+      })
+      .then((result) => {
+        if (result && !result.duplicate && result.rank > 0) {
+          this.hud.toast(`리더보드: ${mission.title} ${result.rank}번째 해결자!`, 'success', 4000);
+        }
+      });
+  }
+
+  private openLeaderboard(): void {
+    const current = this.notebook.currentMission.id;
+    const view = new LeaderboardView(this.room, this.leaderboard, current, this.progress.playerName);
+    this.overlays.leaderboard(view.root);
   }
 
   private playLockOpen(periodIndex: number): void {

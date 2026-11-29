@@ -53,13 +53,13 @@ export class Overlays {
     });
   }
 
-  intro(onStart: (name: string, fresh: boolean) => void): void {
+  intro(onStart: (name: string, fresh: boolean) => void, leaderboardOn = false): void {
     const hasProgress = this.progress.started && (this.progress.solvedCount() > 0 || this.progress.collected.length > 0);
     const input = h('input', {
       type: 'text',
       id: 'player-name',
       maxlength: '20',
-      placeholder: '예) 2학년 3반 김코딩',
+      placeholder: leaderboardOn ? '예) 코딩고양이' : '예) 2학년 3반 김코딩',
       value: this.progress.playerName,
       autocomplete: 'off',
     });
@@ -86,7 +86,10 @@ export class Overlays {
           h('li', { style: { '--lock': p.lockColor } }, h('strong', {}, `${p.label} · ${p.lockName}`), h('span', {}, p.title)),
         ),
       ),
-      h('label', { class: 'field', for: 'player-name' }, '이름 또는 학번', input),
+      h('label', { class: 'field', for: 'player-name' }, leaderboardOn ? '닉네임' : '이름 또는 학번', input),
+      leaderboardOn
+        ? h('p', { class: 'field-note' }, '미션을 풀면 이 닉네임이 리더보드에 공개돼요. 실명이나 학번 대신 별명을 쓰세요.')
+        : null,
       h(
         'div',
         { class: 'dialog-actions' },
@@ -133,6 +136,10 @@ export class Overlays {
         );
       }),
     );
+  }
+
+  leaderboard(content: HTMLElement): void {
+    this.open('leaderboard', '미션별 순위', true, content);
   }
 
   help(): void {

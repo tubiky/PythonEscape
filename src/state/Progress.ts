@@ -93,6 +93,10 @@ export class Progress {
     return missionId in this.data.solved;
   }
 
+  solvedAt(missionId: string): number | null {
+    return this.data.solved[missionId]?.at ?? null;
+  }
+
   solvedCount(): number {
     return Object.keys(this.data.solved).length;
   }
