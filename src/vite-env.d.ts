@@ -42,6 +42,7 @@ interface ThreeGameTestHooks {
 interface PyEscapeDevHooks {
   verifyAll(): Promise<Record<string, string>>;
   runRaw(setup: string, code: string): Promise<unknown>;
+  complete(setup: string, code: string, line: number, column: number): Promise<import('./python/protocol').CompletionList | null>;
   look(yaw: number, pitch: number, fov?: number): void;
   projectPaper(id: string): { x: number; y: number; visible: boolean } | null;
   lookAtPaper(id: string): void;

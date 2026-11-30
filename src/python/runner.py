@@ -4,6 +4,7 @@ import builtins
 import io
 import json
 import os
+import re
 import sys
 import traceback
 
@@ -213,6 +214,7 @@ def __escape_run(setup, code, harness, uses_matplotlib):
     stage = "setup"
     old_stdout = sys.stdout
     try:
+        _LAST_RUN.update(setup=setup, ns=namespace)
         exec(setup, namespace)
         sys.stdout = out
         stage = "code"
@@ -242,3 +244,149 @@ def __escape_run(setup, code, harness, uses_matplotlib):
     except Exception:
         result["figures"] = []
     return json.dumps(result, ensure_ascii=False)
+
+
+# ───────────── 자동완성 (심화 코스) ─────────────
+
+# 마지막 실행의 변수들. 같은 미션(같은 setup)일 때만 자동완성에 씁니다.
+_LAST_RUN = {"setup": None, "ns": {}}
+
+
+def _run_ns(setup):
+    return _LAST_RUN["ns"] if _LAST_RUN["setup"] == setup else {}
+_COMPLETE_SETUP = {"code": None, "ns": {}}
+_KIND = {
+    "function": "function",
+    "class": "class",
+    "module": "namespace",
+    "keyword": "keyword",
+    "property": "property",
+    "param": "variable",
+    "instance": "variable",
+    "statement": "variable",
+}
+_MAX_ITEMS = 400
+
+
+def __escape_complete_warmup():
+    """jedi를 미리 불러오고 pandas를 한 번 분석해 두어 첫 자동완성을 빠르게 합니다."""
+    import jedi
+
+    code = "import pandas as pd\npd.DataFrame()."
+    try:
+        jedi.Interpreter(code, [{}]).complete(2, len(code.split("\n")[1]))
+    except Exception:
+        pass
+
+
+def _setup_ns(setup):
+    if _COMPLETE_SETUP["code"] != setup:
+        ns = {}
+        try:
+            exec(setup, ns)
+        except Exception:
+            ns = {}
+        ns.pop("__builtins__", None)
+        _COMPLETE_SETUP.update(code=setup, ns=ns)
+    return _COMPLETE_SETUP["ns"]
+
+
+def _csv_headers(setup_ns, code):
+    """코드에서 쓰는 CSV 문자열 변수의 머리글(열 이름)"""
+    names = []
+    for var, value in setup_ns.items():
+        if isinstance(value, str) and "\n" in value and "," in value and re.search(r"\b%s\b" % re.escape(var), code):
+            for col in value.split("\n", 1)[0].split(","):
+                col = col.strip()
+                if col and col not in names:
+                    names.append(col)
+    return names
+
+
+def _key_items(before, setup, setup_ns, code):
+    """df[" 처럼 대괄호 안 따옴표 뒤라면 열 이름(또는 딕셔너리 키)을 줍니다."""
+    m = re.search(r"([A-Za-z_]\w*)\[\s*([\"'])([^\"']*)$", before)
+    if not m:
+        return None
+    name = m.group(1)
+    obj = _run_ns(setup).get(name, setup_ns.get(name))
+    if obj is None:
+        keys, detail = _csv_headers(setup_ns, code), "열"
+    elif isinstance(obj, dict):
+        keys, detail = [k for k in obj if isinstance(k, str)], "키"
+    elif not isinstance(obj, type) and hasattr(obj, "columns"):
+        keys, detail = [str(c) for c in list(obj.columns)], "열"
+    else:
+        return None
+    if not keys:
+        return None
+    return [{"label": k, "type": "text", "detail": detail} for k in keys[:_MAX_ITEMS]]
+
+
+def _runtime_attrs(before, prefix, ns):
+    """jedi가 모르는 값(예: plt.subplots()의 ax)은 마지막 실행 결과에서 찾아봅니다."""
+    import inspect
+
+    m = re.search(r"([A-Za-z_][\w.]*)\.(\w*)$", before)
+    if not m:
+        return []
+    parts = m.group(1).split(".")
+    if parts[0] not in ns:
+        return []
+    obj = ns[parts[0]]
+    try:
+        for part in parts[1:]:
+            obj = getattr(obj, part)  # df.tmax 처럼 열 이름으로 꺼내는 경우도 있어 getattr
+    except Exception:
+        return []
+    items = []
+    lower = prefix.lower()
+    for name in sorted(dir(obj), key=lambda n: (n.startswith("_"), n.lower())):
+        if name.startswith("_") and not prefix.startswith("_"):
+            continue
+        if not name.lower().startswith(lower):
+            continue
+        try:
+            value = inspect.getattr_static(obj, name)
+        except Exception:
+            continue
+        kind = "property" if isinstance(value, property) or not callable(value) else "method"
+        items.append({"label": name, "type": kind})
+        if len(items) >= _MAX_ITEMS:
+            break
+    return items
+
+
+def __escape_complete(setup, code, line, column):
+    lines = code.split("\n")
+    if not (1 <= line <= len(lines)):
+        return json.dumps({"items": []})
+    column = min(column, len(lines[line - 1]))
+    before = lines[line - 1][:column]
+    setup_ns = _setup_ns(setup)
+
+    keys = _key_items(before, setup, setup_ns, code)
+    if keys is not None:
+        return json.dumps({"items": keys}, ensure_ascii=False)
+
+    prefix = re.search(r"\w*$", before).group(0)
+    items = []
+    try:
+        import jedi
+
+        completions = jedi.Interpreter(code, [setup_ns]).complete(line, column)
+    except Exception:
+        completions = []
+    for c in completions:
+        if c.type == "path":
+            continue
+        name = c.name
+        if name.startswith("_") and not prefix.startswith("_"):
+            continue
+        items.append({"label": name, "type": _KIND.get(c.type, "variable")})
+        if len(items) >= _MAX_ITEMS:
+            break
+    if not items and "." in before:
+        items = _runtime_attrs(before, prefix, _run_ns(setup))
+    # 목록을 자른 경우, 글자를 더 치면 다시 물어보도록 알려 줍니다.
+    return json.dumps({"items": items, "truncated": len(items) >= _MAX_ITEMS}, ensure_ascii=False)

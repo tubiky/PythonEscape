@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import runnerSource from './runner.py?raw';
-import { PYODIDE_INDEX_URL, type WorkerInit, type WorkerRequest, type WorkerResponse } from './protocol';
+import { PYODIDE_INDEX_URL, type CompleteRequest, type CompletionList, type WorkerInit, type WorkerRequest, type WorkerResponse } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -55,10 +55,41 @@ ready.then(
   (error: unknown) => post({ type: 'load-error', message: String(error) }),
 );
 
-self.onmessage = async (event: MessageEvent<WorkerRequest | WorkerInit>) => {
+/** 자동완성 엔진(Jedi): 실행기가 준비된 뒤 뒤에서 내려받습니다. 실패하면 null로 남습니다. */
+let completer: PyProxyFn | null = null;
+void Promise.all([ready, initReceived]).then(async ([pyodide, init]) => {
+  if (!init.completion) return;
+  try {
+    await pyodide.loadPackage(['jedi']);
+    const warmup = pyodide.globals.get('__escape_complete_warmup');
+    warmup();
+    warmup.destroy();
+    completer = pyodide.globals.get('__escape_complete');
+  } catch {
+    completer = null;
+  }
+}, () => undefined);
+
+function complete(req: CompleteRequest): void {
+  let result: CompletionList | null = null;
+  if (completer) {
+    try {
+      result = JSON.parse(completer(req.setup, req.code, req.line, req.column)) as CompletionList;
+    } catch {
+      result = { items: [], truncated: false };
+    }
+  }
+  post({ type: 'completions', id: req.id, result });
+}
+
+self.onmessage = async (event: MessageEvent<WorkerRequest | CompleteRequest | WorkerInit>) => {
   const request = event.data;
-  if ('type' in request && request.type === 'init') {
+  if (request.type === 'init') {
     resolveInit(request);
+    return;
+  }
+  if (request.type === 'complete') {
+    complete(request);
     return;
   }
   const req = request as WorkerRequest;

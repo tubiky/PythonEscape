@@ -10,6 +10,7 @@ export const DATA_LAB: RoomDef = {
   summary: 'pandas 데이터 처리와 matplotlib 시각화. 스타터 코드 없이 직접 작성',
   theme: { wall: '#bfc9cf', lower: '#2f4858', rug: '#29465b', props: 'observatory', terminal: 'OBSERVATORY DATA v2.6' },
   packages: ['pandas', 'matplotlib'],
+  smartCompletion: true,
   downloadNote: '처음 시작할 때 Python과 pandas·matplotlib(약 30MB)을 내려받습니다. 다음부터는 브라우저에 저장된 파일을 써서 빨라요.',
   intro: [
     '태풍이 지나간 밤, 하늘마루 기상 관측소에 정전이 났다. 자동 보안 장치가 작동해 출입문이 잠겨 버렸다.',

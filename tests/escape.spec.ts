@@ -73,11 +73,11 @@ for (const room of [CODE_LAB, DATA_LAB]) test(`${room.level}: 9개 미션을 모
       } else {
         await expect(page.locator('.console-block.out pre')).not.toHaveText('(출력 없음)', { timeout: 20_000 });
       }
-      await page.getByRole('button', { name: '제출하기' }).click();
-      await expect(page.locator('.console-block.success')).toBeVisible({ timeout: 20_000 });
-
       const last = missionIndex === period.missions.length - 1;
       const finalMission = last && periodIndex === room.periods.length - 1;
+      await page.getByRole('button', { name: '제출하기' }).click();
+      // 마지막 미션은 정답이면 곧바로 수첩이 닫히고 탈출 장면으로 넘어가므로 결과 칸은 아래 대화상자로 확인
+      if (!finalMission) await expect(page.locator('.console-block.success')).toBeVisible({ timeout: 20_000 });
       if (finalMission) {
         await expect(page.getByRole('dialog', { name: '탈출 성공' })).toBeVisible({ timeout: 15_000 });
       } else if (last) {
@@ -191,4 +191,74 @@ test('미션 자료가 없으면 실행을 막고 단서를 보여준다', async
   await setNotebook(page, true);
   await page.getByRole('button', { name: '▶ 실행' }).click();
   await expect(page.locator('.console')).toContainText('단서');
+});
+
+test('심화: 편집기가 Jedi로 변수·메서드·열 이름을 자동완성한다', async ({ page }) => {
+  test.setTimeout(180_000);
+  await startGame(page, DATA_LAB.id);
+  // Jedi는 실행기가 준비된 뒤 뒤에서 내려받으므로 준비될 때까지 기다림
+  await expect
+    .poll(() => page.evaluate(() => window.__PY_ESCAPE__!.complete('', 'pri', 1, 3)), { timeout: 60_000 })
+    .not.toBeNull();
+  const tip = page.locator('.cm-tooltip-autocomplete');
+  await setNotebook(page, true);
+  await typeCode(page, 'import io\nimport pandas as pd\ndf = pd.read_csv(io.StringIO(');
+
+  // 아직 수집하지 않은 종이의 변수는 후보에 없음
+  await page.keyboard.type('weat');
+  await page.waitForTimeout(800);
+  await expect(tip.getByText('weather_csv', { exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+
+  await setNotebook(page, false);
+  await collectPaper(page, 'weather_log');
+  await setNotebook(page, true);
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('weat');
+  await expect(tip.getByRole('option', { name: /weather_csv/ })).toBeVisible();
+  // 후보 창이 뜬 직후(75ms)의 Enter는 CodeMirror가 일부러 무시하므로 잠깐 기다림
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('))\nprint(df.grou');
+  await expect(tip.getByRole('option', { name: /groupby/ })).toBeVisible();
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
+  // 대괄호 따옴표 안에서는 CSV의 열 이름
+  await page.keyboard.type('\ndf["');
+  await expect(tip.getByRole('option', { name: /tmax/ })).toBeVisible();
+  await expect(tip.getByRole('option')).toHaveCount(6);
+  await page.screenshot({ path: test.info().outputPath('completion.png') });
+  await page.keyboard.press('Escape');
+  const code = await page.evaluate(() => document.querySelector<HTMLElement & { cmView?: unknown }>('.cm-content')!.innerText);
+  expect(code).toContain('df = pd.read_csv(io.StringIO(weather_csv))');
+  expect(code).toContain('print(df.groupby');
+
+  // 실행한 뒤에는 Jedi가 모르는 값(plt.subplots()의 ax)도 실제 객체를 보고 후보를 준다
+  await typeCode(page, 'import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\n');
+  await page.getByRole('button', { name: '▶ 실행' }).click();
+  await expect(page.locator('.console')).toContainText('출력 없음', { timeout: 60_000 });
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('ax.set_ti');
+  await expect(tip.getByRole('option', { name: /set_title/ })).toBeVisible();
+});
+
+test('입문: 자동완성은 키워드·내장 함수만 (메서드 후보 없음)', async ({ page }) => {
+  await startGame(page);
+  await expect(page.evaluate(() => window.__PY_ESCAPE__!.complete('', 'pri', 1, 3))).resolves.toBeNull();
+  await setNotebook(page, true);
+  const tip = page.locator('.cm-tooltip-autocomplete');
+  await typeCode(page, 'nums = [3, 1]\n');
+  await page.keyboard.type('pri');
+  await expect(tip.getByRole('option', { name: /print/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('nt(nums.app');
+  await page.waitForTimeout(800);
+  await expect(tip.getByRole('option', { name: /append/ })).toHaveCount(0);
 });

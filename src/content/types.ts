@@ -101,6 +101,8 @@ export interface RoomDef {
   theme: RoomTheme;
   /** 방에 들어갈 때 미리 내려받을 Python 패키지 */
   packages?: string[];
+  /** true면 편집기에서 Jedi 자동완성(메서드·열 이름 후보)을 씁니다. 아니면 키워드·내장 함수만. */
+  smartCompletion?: boolean;
   /** 시작 화면에 보이는 다운로드 안내 */
   downloadNote: string;
   intro: string[];

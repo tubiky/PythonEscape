@@ -2,6 +2,7 @@ import { describeValue, toPythonPretty } from '../content/pyValue';
 import type { MissionDef, PeriodDef, RoomDef } from '../content/types';
 import type { ExplainedError } from '../python/errors';
 import type { RunnerStatus } from '../python/PythonRunner';
+import type { CompletionList } from '../python/protocol';
 import type { Progress } from '../state/Progress';
 import { CodeEditor } from './Editor';
 import { escapeHtml, h, rich } from './dom';
@@ -12,6 +13,8 @@ export interface NotebookHandlers {
   onOpenPaper(paperId: string): void;
   onClose(): void;
   onMissionChange(mission: MissionDef): void;
+  /** 있으면 편집기 자동완성 후보를 Python 실행기에 묻습니다 (심화 코스). */
+  onComplete?(mission: MissionDef, code: string, line: number, column: number): Promise<CompletionList | null>;
 }
 
 export class Notebook {
@@ -74,6 +77,9 @@ export class Notebook {
       },
       () => this.run(),
       () => this.submit(),
+      handlers.onComplete
+        ? (code, line, column) => handlers.onComplete!(this.mission, code, line, column)
+        : undefined,
     );
     this.runButton.addEventListener('click', () => this.run());
     this.submitButton.addEventListener('click', () => this.submit());

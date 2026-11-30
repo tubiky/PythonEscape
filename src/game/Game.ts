@@ -49,6 +49,7 @@ export class Game {
     this.runner = new PythonRunner({
       packages: room.packages,
       fontUrl: wantsFont ? new URL('fonts/NanumGothic-subset.ttf', document.baseURI).href : null,
+      completion: room.smartCompletion ?? false,
     });
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = 1.0;
@@ -77,6 +78,13 @@ export class Game {
       onOpenPaper: (id) => this.openPaper(id),
       onClose: () => this.setNotebook(false),
       onMissionChange: () => this.drawScreen(),
+      onComplete: room.smartCompletion
+        ? (mission, code, line, column) => {
+            // 아직 수집하지 않은 종이의 변수는 후보에 보이지 않게 합니다.
+            const collected = { ...mission, papers: mission.papers.filter((id) => this.progress.isCollected(id)) };
+            return this.runner.complete(buildSetup(this.room, collected), code, line, column);
+          }
+        : undefined,
     });
     this.overlays = new Overlays(room, this.progress);
 
@@ -539,6 +547,7 @@ export class Game {
           return results;
         },
         runRaw: (setup: string, code: string) => this.runner.run(setup, code),
+        complete: (setup: string, code: string, line: number, column: number) => this.runner.complete(setup, code, line, column),
         /** 미션의 정답(또는 주어진 코드)을 실제 데이터(variant 0) 또는 숨은 데이터(1, 2…)로 실행 */
         runMission: (missionId: string, code?: string, variant = 0) => {
           const mission = this.room.periods.flatMap((p) => p.missions).find((m) => m.id === missionId);

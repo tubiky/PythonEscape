@@ -1,16 +1,19 @@
-import type { RunResult, WorkerInit, WorkerRequest, WorkerResponse } from './protocol';
+import type { CompleteRequest, CompletionList, RunResult, WorkerInit, WorkerRequest, WorkerResponse } from './protocol';
 
 export type RunnerStatus = 'loading' | 'ready' | 'running' | 'error';
 
 const BASE_TIMEOUT_MS = 6000;
 const IMPORT_TIMEOUT_MS = 90000;
 const PRELOADED_TIMEOUT_MS = 20000;
+const COMPLETE_TIMEOUT_MS = 4000;
 
 export interface RunnerOptions {
   /** 워커 시작 시 미리 내려받을 패키지 */
   packages?: string[];
   /** matplotlib 한글 글꼴 주소 */
   fontUrl?: string | null;
+  /** Jedi 자동완성을 쓸지 (심화 코스) */
+  completion?: boolean;
 }
 
 interface Pending {
@@ -26,6 +29,7 @@ export class PythonRunner {
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, Pending>();
+  private completions = new Map<number, (result: CompletionList | null) => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private statusValue: RunnerStatus = 'loading';
   private listeners = new Set<(status: RunnerStatus, detail?: string) => void>();
@@ -57,6 +61,27 @@ export class PythonRunner {
     return task;
   }
 
+  /**
+   * 커서 위치의 자동완성 후보를 묻습니다. 실행기가 바쁘거나 엔진이 아직 준비되지 않았으면 null.
+   * 실행 요청과 달리 줄을 서지 않고 바로 보냅니다.
+   */
+  complete(setup: string, code: string, line: number, column: number): Promise<CompletionList | null> {
+    const worker = this.worker;
+    if (!worker || !this.options.completion || this.statusValue !== 'ready') return Promise.resolve(null);
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => finish(null), COMPLETE_TIMEOUT_MS);
+      const finish = (result: CompletionList | null) => {
+        window.clearTimeout(timer);
+        this.completions.delete(id);
+        resolve(result);
+      };
+      this.completions.set(id, finish);
+      const request: CompleteRequest = { type: 'complete', id, setup, code, line, column };
+      worker.postMessage(request);
+    });
+  }
+
   dispose(): void {
     this.worker?.terminate();
     this.worker = null;
@@ -72,6 +97,7 @@ export class PythonRunner {
   }
 
   private spawn(): void {
+    for (const finish of [...this.completions.values()]) finish(null);
     this.setStatus('loading');
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
@@ -79,6 +105,7 @@ export class PythonRunner {
       if (message.type === 'ready') this.setStatus('ready');
       else if (message.type === 'progress') this.setStatus('loading', message.message);
       else if (message.type === 'load-error') this.setStatus('error', message.message);
+      else if (message.type === 'completions') this.completions.get(message.id)?.(message.result);
       else {
         const entry = this.pending.get(message.id);
         if (!entry) return;
@@ -95,6 +122,7 @@ export class PythonRunner {
       type: 'init',
       packages: this.options.packages ?? [],
       fontUrl: this.options.fontUrl ?? null,
+      completion: this.options.completion ?? false,
     };
     worker.postMessage(init);
   }
