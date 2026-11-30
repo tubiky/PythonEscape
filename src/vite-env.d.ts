@@ -45,6 +45,8 @@ interface PyEscapeDevHooks {
   complete(setup: string, code: string, line: number, column: number): Promise<import('./python/protocol').CompletionList | null>;
   look(yaw: number, pitch: number, fov?: number): void;
   projectPaper(id: string): { x: number; y: number; visible: boolean } | null;
+  openContainer(id: string, open?: boolean): void;
+  lookAtContainer(id: string): void;
   lookAtPaper(id: string): void;
   runMission(missionId: string, code?: string, variant?: number): Promise<import('./python/protocol').RunResult>;
   checkCode(missionId: string, code: string): Promise<string>;

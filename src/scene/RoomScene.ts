@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { PaperDef, RoomDef } from '../content/types';
+import type { ContainerDef, PaperDef, RoomDef } from '../content/types';
 import {
   LockFaceCanvas, ScreenCanvas, cardboardTexture, clockTexture, corkTexture, exitSignTexture,
-  paperTexture, plasterTexture, radarPosterTexture, whiteboardTexture, woodFloorTexture,
+  paperTexture, plasterTexture, radarPosterTexture, tileFloorTexture, whiteboardTexture, woodFloorTexture,
 } from './textures';
+import { buildStaffroom, type ContainerSlot } from './staffroom';
+import { box, std } from './mesh';
 
 export const ROOM = { halfX: 4, halfZ: 3.5, height: 3.2 };
 const DOOR = { width: 1.0, height: 2.15, x: 0 };
@@ -12,7 +14,18 @@ const DOOR = { width: 1.0, height: 2.15, x: 0 };
 export type Interactable =
   | { kind: 'paper'; paperId: string; label: string }
   | { kind: 'terminal'; label: string }
-  | { kind: 'door'; label: string };
+  | { kind: 'door'; label: string }
+  | { kind: 'container'; containerId: string; label: string };
+
+interface ContainerObject {
+  slot: ContainerSlot;
+  def: ContainerDef | undefined;
+  /** 0(닫힘)~1(열림) */
+  t: number;
+  target: number;
+  locked: boolean;
+  papers: THREE.Mesh[];
+}
 
 interface PaperObject {
   def: PaperDef;
@@ -32,18 +45,6 @@ interface LockObject {
   fallSpin: number;
 }
 
-function std(color: string, roughness = 0.75, metalness = 0, extra: THREE.MeshStandardMaterialParameters = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
-}
-
-function box(w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-  mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 /** 방 전체(가구, 종이, 문, 자물쇠, 조명)를 만들고 상태를 갱신합니다. */
 export class RoomScene {
   readonly scene = new THREE.Scene();
@@ -58,6 +59,8 @@ export class RoomScene {
   private readonly ambient: THREE.HemisphereLight;
   private readonly monitorGlow: THREE.PointLight;
   private readonly anemometer = new THREE.Group();
+  private readonly containers = new Map<string, ContainerObject>();
+  private lightPanels: THREE.Mesh[] = [];
   private hovered: PaperObject | null = null;
   private doorOpen = 0;
   private doorOpening = false;
@@ -90,12 +93,18 @@ export class RoomScene {
 
     this.buildShell();
     this.buildDoor();
-    this.buildDesk();
-    this.buildEastWall();
-    this.buildSouthWall();
-    this.buildNorthFurniture();
-    this.buildCeiling();
-    if (this.room.theme.props === 'observatory') this.buildObservatoryProps();
+    if (this.room.theme.props === 'staffroom') {
+      this.monitorGlow.visible = false;
+      this.buildNorthFurniture();
+      this.buildStaffroom();
+    } else {
+      this.buildDesk();
+      this.buildEastWall();
+      this.buildSouthWall();
+      this.buildNorthFurniture();
+      this.buildCeiling();
+      if (this.room.theme.props === 'observatory') this.buildObservatoryProps();
+    }
     this.buildPapers();
 
     this.outsideLight = new THREE.Mesh(
@@ -151,6 +160,48 @@ export class RoomScene {
     this.doorOpen = 0;
   }
 
+  /** 이 방에 있는 칸 id (교무실이 아니면 빈 목록) */
+  get containerIds(): string[] {
+    return [...this.containers.keys()];
+  }
+
+  containerLabel(id: string): string {
+    const c = this.containers.get(id);
+    return c?.def?.label ?? c?.slot.defaultLabel ?? id;
+  }
+
+  isContainerOpen(id: string): boolean {
+    return (this.containers.get(id)?.target ?? 0) > 0;
+  }
+
+  setContainerLocked(id: string, locked: boolean): void {
+    const c = this.containers.get(id);
+    if (!c) return;
+    c.locked = locked;
+    c.slot.setLocked(locked);
+    if (locked) this.setContainerOpen(id, false, false);
+  }
+
+  setContainerOpen(id: string, open: boolean, animate: boolean): void {
+    const c = this.containers.get(id);
+    if (!c) return;
+    c.target = open ? 1 : 0;
+    if (!animate) c.t = c.target;
+    this.applyContainer(c);
+  }
+
+  private applyContainer(c: ContainerObject): void {
+    c.slot.apply(c.t);
+    // 반쯤 열려야 안의 종이가 보이고 클릭됩니다.
+    for (const mesh of c.papers) mesh.visible = c.t > 0.35;
+  }
+
+  /** 칸 클릭 영역의 월드 좌표 (테스트에서 시점을 돌릴 때 씀) */
+  containerWorldPosition(id: string): THREE.Vector3 | null {
+    const c = this.containers.get(id);
+    return c ? c.slot.hits[0].getWorldPosition(new THREE.Vector3()) : null;
+  }
+
   setHovered(object: THREE.Object3D | null): void {
     const paperId = (object?.userData.interact as Interactable | undefined)?.kind === 'paper'
       ? (object!.userData.interact as Extract<Interactable, { kind: 'paper' }>).paperId
@@ -180,6 +231,14 @@ export class RoomScene {
     const flicker = this.powerLevel < 0.9 && !reducedMotion ? 0.93 + Math.sin(this.time * 23) * 0.04 * Math.sin(this.time * 3.1) : 1;
     this.pendant.intensity = 14 * this.powerLevel * flicker;
     this.pendantBulb.emissiveIntensity = 2.2 * this.powerLevel * flicker;
+    for (const panel of this.lightPanels) (panel.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.6 * this.powerLevel * flicker;
+    for (const c of this.containers.values()) {
+      if (c.t === c.target) continue;
+      const step = delta / (c.slot.kind === 'cabinet' ? 0.9 : 0.45);
+      c.t = c.target > c.t ? Math.min(c.target, c.t + step) : Math.max(c.target, c.t - step);
+      if (reducedMotion) c.t = c.target;
+      this.applyContainer(c);
+    }
     this.ambient.intensity = 0.25 + 0.4 * this.powerLevel;
     this.monitorGlow.intensity = 1.1 + (reducedMotion ? 0 : Math.sin(this.time * 2) * 0.1);
     if (!reducedMotion) this.anemometer.rotation.y += delta * 1.6;
@@ -219,22 +278,13 @@ export class RoomScene {
     const { halfX, halfZ, height } = ROOM;
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(halfX * 2, halfZ * 2),
-      std('#ffffff', 0.62, 0, { map: woodFloorTexture() }),
+      std('#ffffff', 0.62, 0, { map: this.room.theme.props === 'staffroom' ? tileFloorTexture() : woodFloorTexture() }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2), std(this.room.theme.rug, 0.95));
-    rug.rotation.x = -Math.PI / 2;
-    rug.position.set(0, 0.004, 0.2);
-    rug.receiveShadow = true;
-    this.scene.add(rug);
-    const rugBorder = new THREE.Mesh(new THREE.RingGeometry(0.98, 1.0, 4, 1), std('#c9a45c', 0.9));
-    rugBorder.rotation.set(-Math.PI / 2, 0, Math.PI / 4);
-    rugBorder.scale.set(2.2, 1.5, 1);
-    rugBorder.position.set(0, 0.006, 0.2);
-    this.scene.add(rugBorder);
+    if (this.room.theme.props !== 'staffroom') this.buildRug();
 
     const wallMat = std('#ffffff', 0.92, 0, { map: plasterTexture(this.room.theme.wall, 5) });
     const lowerMat = std(this.room.theme.lower, 0.7);
@@ -287,6 +337,19 @@ export class RoomScene {
     const corridor = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.6, 0.1), std('#f2ead8', 0.9));
     corridor.position.set(0, 1.3, -halfZ - 1.4);
     this.scene.add(corridor);
+  }
+
+  private buildRug(): void {
+    const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2), std(this.room.theme.rug, 0.95));
+    rug.rotation.x = -Math.PI / 2;
+    rug.position.set(0, 0.004, 0.2);
+    rug.receiveShadow = true;
+    this.scene.add(rug);
+    const rugBorder = new THREE.Mesh(new THREE.RingGeometry(0.98, 1.0, 4, 1), std('#c9a45c', 0.9));
+    rugBorder.rotation.set(-Math.PI / 2, 0, Math.PI / 4);
+    rugBorder.scale.set(2.2, 1.5, 1);
+    rugBorder.position.set(0, 0.006, 0.2);
+    this.scene.add(rugBorder);
   }
 
   private buildDoor(): void {
@@ -590,6 +653,30 @@ export class RoomScene {
     this.scene.add(bulb);
   }
 
+  private buildStaffroom(): void {
+    const built = buildStaffroom(this.scene, this.screen.texture, '터미널 (미션 수첩 열기)', ROOM.halfX, ROOM.halfZ, ROOM.height);
+    this.interactables.push(...built.terminal);
+    this.lightPanels = built.lightPanels;
+    // 형광등 아래쪽이 밝게: 전등 위치를 천장 가까이로
+    this.pendant.position.set(0, ROOM.height - 0.25, 0.2);
+    const defs = new Map((this.room.containers ?? []).map((d) => [d.id, d]));
+    for (const id of defs.keys()) {
+      if (!built.slots.some((slot) => slot.id === id)) throw new Error(`교무실에 없는 칸입니다: ${id}`);
+    }
+    for (const slot of built.slots) {
+      const def = defs.get(slot.id);
+      const c: ContainerObject = { slot, def, t: 0, target: 0, locked: false, papers: [] };
+      slot.setLockable(Boolean(def?.unlockedBy));
+      const interact: Interactable = { kind: 'container', containerId: slot.id, label: def?.label ?? slot.defaultLabel };
+      for (const hit of slot.hits) {
+        hit.userData.interact = interact;
+        this.interactables.push(hit);
+      }
+      this.containers.set(slot.id, c);
+      this.applyContainer(c);
+    }
+  }
+
   private buildPapers(): void {
     for (const def of this.room.papers) {
       const [w, h] = def.size ?? [0.3, 0.4];
@@ -606,12 +693,20 @@ export class RoomScene {
       mesh.receiveShadow = true;
       mesh.castShadow = def.rotation[0] === 0;
       mesh.userData.interact = { kind: 'paper', paperId: def.id, label: def.title } satisfies Interactable;
-      this.scene.add(mesh);
+      if (def.inside) {
+        const container = this.containers.get(def.inside);
+        if (!container) throw new Error(`종이 ${def.id}: 칸 ${def.inside}이(가) 이 방에 없습니다.`);
+        container.slot.interior.add(mesh);
+        container.papers.push(mesh);
+        mesh.visible = false;
+      } else {
+        this.scene.add(mesh);
+      }
       this.interactables.push(mesh);
       this.papers.set(def.id, { def, mesh, collected: false, baseScale: 1 });
 
       // 벽 종이에는 압정
-      if (def.rotation[0] === 0 && def.style !== 'clipboard') {
+      if (def.rotation[0] === 0 && def.style !== 'clipboard' && !def.inside) {
         const pin = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), std('#c0392b', 0.35));
         pin.position.set(0, h / 2 - 0.03, 0.01);
         mesh.add(pin);

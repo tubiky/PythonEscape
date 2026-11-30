@@ -34,6 +34,28 @@ export interface PaperDef {
   variables?: Record<string, PyValue>;
   /** 문제와 관계없는 분위기용 종이 */
   decoy?: boolean;
+  /**
+   * 서랍·수납장 안에 든 종이면 그 칸의 id (ContainerDef.id).
+   * 이때 position/rotation은 그 칸 안쪽 바닥 가운데를 기준으로 한 좌표이고,
+   * 칸이 열려야 보이고 클릭할 수 있습니다.
+   */
+  inside?: string;
+}
+
+/**
+ * 여닫을 수 있는 칸(책상 서랍, 수납장).
+ * 칸의 위치와 모양은 방 배치(theme.props)가 정하고, 여기서는 이름과 잠금만 정합니다.
+ * 목록에 없는 칸도 방에 있고, 잠기지 않은 빈 칸으로 열립니다.
+ */
+export interface ContainerDef {
+  /** 배치에 정해진 칸 id. 교무실: desk-a-1~3, desk-b-1~3, desk-c-1~3 (1이 맨 위), cabinet */
+  id: string;
+  /** 마우스를 올리면 보이는 이름 */
+  label?: string;
+  /** 이 미션을 풀면 잠금이 풀립니다. 없으면 처음부터 열려 있습니다. */
+  unlockedBy?: string;
+  /** 잠긴 칸을 눌렀을 때 보이는 안내 */
+  lockedMessage?: string;
 }
 
 export type Requirement =
@@ -85,7 +107,7 @@ export interface RoomTheme {
   wall: string;
   lower: string;
   rug: string;
-  props: 'lab' | 'observatory';
+  props: 'lab' | 'observatory' | 'staffroom';
   /** 책상 위 터미널 화면 제목 */
   terminal: string;
 }
@@ -108,4 +130,8 @@ export interface RoomDef {
   intro: string[];
   periods: PeriodDef[];
   papers: PaperDef[];
+  /** 서랍·수납장의 이름과 잠금 */
+  containers?: ContainerDef[];
+  /** true면 시작 화면 코스 목록에 보이지 않습니다 (?room=<id>로만 들어감). 만드는 중인 방에 씁니다. */
+  hidden?: boolean;
 }

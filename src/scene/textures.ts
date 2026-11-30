@@ -111,10 +111,39 @@ export function cardboardTexture(seed: number): THREE.CanvasTexture {
   return toTexture(canvas);
 }
 
-export function whiteboardTexture(props: 'lab' | 'observatory' = 'lab'): THREE.CanvasTexture {
+export function whiteboardTexture(props: 'lab' | 'observatory' | 'staffroom' = 'lab'): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 330);
   ctx.fillStyle = '#f4f6f6';
   ctx.fillRect(0, 0, 512, 330);
+  if (props === 'staffroom') {
+    // 이번 주 학사일정 칸 + 손글씨 메모
+    ctx.fillStyle = 'rgba(30,60,140,0.8)';
+    ctx.font = `bold 28px ${FONT}`;
+    ctx.fillText('12월 학사일정', 20, 42);
+    ctx.strokeStyle = 'rgba(30,30,30,0.45)';
+    ctx.lineWidth = 2;
+    const days = ['월', '화', '수', '목', '금'];
+    days.forEach((d, i) => {
+      const x = 20 + i * 96;
+      ctx.strokeRect(x, 62, 92, 150);
+      ctx.fillStyle = 'rgba(30,30,30,0.7)';
+      ctx.font = `20px ${FONT}`;
+      ctx.fillText(d, x + 36, 86);
+    });
+    ctx.fillStyle = 'rgba(190,40,40,0.75)';
+    ctx.font = `18px ${FONT}`;
+    ctx.fillText('기말고사', 128, 130);
+    ctx.fillText('기말고사', 224, 130);
+    ctx.fillStyle = 'rgba(30,60,140,0.75)';
+    ctx.fillText('성적 입력', 320, 160);
+    ctx.fillText('마감!!', 416, 160);
+    ctx.font = `22px ${FONT}`;
+    ctx.fillStyle = 'rgba(30,30,30,0.7)';
+    ctx.fillText('* 퇴근 시 서랍·수납장 꼭 잠글 것', 20, 262);
+    ctx.fillStyle = 'rgba(190,40,40,0.7)';
+    ctx.fillText('* 교무실 열쇠는 ???', 20, 300);
+    return toTexture(canvas);
+  }
   if (props === 'observatory') {
     // 손으로 그린 기온 그래프와 메모
     ctx.strokeStyle = 'rgba(40,40,40,0.6)';
@@ -427,6 +456,56 @@ export class LockFaceCanvas {
     });
     this.texture.needsUpdate = true;
   }
+}
+
+/** 학교 바닥 (회색 데코타일) */
+export function tileFloorTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  const rng = createSeededRandom(31);
+  const size = 128;
+  for (let y = 0; y < 512; y += size) {
+    for (let x = 0; x < 512; x += size) {
+      const base = 168 + Math.floor(rng() * 14);
+      ctx.fillStyle = `rgb(${base},${base - 2},${base - 8})`;
+      ctx.fillRect(x, y, size, size);
+    }
+  }
+  noise(ctx, 512, 512, 7, 0.1, 9000);
+  ctx.fillStyle = 'rgba(60,55,50,0.35)';
+  for (let i = 0; i <= 512; i += size) {
+    ctx.fillRect(i - 1, 0, 2, 512);
+    ctx.fillRect(0, i - 1, 512, 2);
+  }
+  return toTexture(canvas, [4, 3.5]);
+}
+
+/** 책상 위 명패 */
+export function namePlateTexture(text: string): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 64);
+  ctx.fillStyle = '#1f2a36';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = '#c9a45c';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, 248, 56);
+  ctx.fillStyle = '#f2efe6';
+  ctx.font = `bold 26px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 34);
+  return toTexture(canvas);
+}
+
+/** 벽에 붙이는 안내판 (교무실 이름표 등) */
+export function signTexture(text: string, bg = '#1d4f7a', fg = '#ffffff'): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(384, 96);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 384, 96);
+  ctx.fillStyle = fg;
+  ctx.font = `bold 44px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 192, 52);
+  return toTexture(canvas);
 }
 
 /** 벽에 붙이는 기상 레이더 포스터 */

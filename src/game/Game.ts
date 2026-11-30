@@ -115,6 +115,9 @@ export class Game {
       } else {
         this.hud.toast('드래그로 방을 둘러보고, 종이를 클릭해 단서를 모으세요.', 'info', 5000);
         window.setTimeout(() => this.hud.toast('책상 위 모니터(터미널)를 클릭하면 미션 수첩이 열려요.', 'info', 5000), 1800);
+        if (this.roomScene.containerIds.length) {
+          window.setTimeout(() => this.hud.toast('책상 서랍과 수납장도 클릭해서 열어 보세요. 잠긴 곳도 있어요.', 'info', 5000), 3600);
+        }
       }
       if (this.leaderboard.enabled) {
         if (!this.progress.playerName) {
@@ -173,6 +176,10 @@ export class Game {
     for (const id of this.progress.collected) this.roomScene.setPaperCollected(id, true);
     this.room.periods.forEach((_, index) => this.updateLock(index, false));
     this.roomScene.setPower(this.powerRestored(), false);
+    for (const id of this.roomScene.containerIds) {
+      this.roomScene.setContainerLocked(id, this.containerLocked(id));
+      this.roomScene.setContainerOpen(id, false, false);
+    }
     if (this.progress.escaped) this.roomScene.openDoor(false);
     else this.roomScene.closeDoor();
     this.hud.refresh();
@@ -185,6 +192,12 @@ export class Game {
     this.restoreState();
     this.notebook.selectMission(this.notebook.firstUnsolved(), false);
     if (announce) this.hud.toast('진행 기록을 초기화했어요.', 'info');
+  }
+
+  /** 잠금을 풀 미션이 정해져 있고 아직 풀지 않았으면 잠김 */
+  private containerLocked(id: string): boolean {
+    const def = this.room.containers?.find((c) => c.id === id);
+    return Boolean(def?.unlockedBy && !this.progress.isSolved(def.unlockedBy));
   }
 
   private powerRestored(): boolean {
@@ -223,7 +236,8 @@ export class Game {
     this.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(this.roomScene.interactables, false);
-    return hits[0]?.object ?? null;
+    // 닫힌 서랍 속 종이처럼 숨겨진 물체는 건너뜁니다.
+    return hits.find((hit) => isShown(hit.object))?.object ?? null;
   }
 
   private handleHover(clientX: number, clientY: number): void {
@@ -239,6 +253,7 @@ export class Game {
     if (interact) {
       let label = interact.label;
       if (interact.kind === 'paper' && this.progress.isCollected(interact.paperId)) label += ' · 수집함';
+      if (interact.kind === 'container' && this.containerLocked(interact.containerId)) label += ' · 잠김';
       this.hud.showTooltip(label, clientX, clientY);
       this.canvas.style.cursor = 'pointer';
     } else {
@@ -255,6 +270,24 @@ export class Game {
     if (interact.kind === 'paper') this.openPaper(interact.paperId);
     else if (interact.kind === 'terminal') this.setNotebook(true);
     else if (interact.kind === 'door') this.inspectDoor();
+    else if (interact.kind === 'container') this.toggleContainer(interact.containerId);
+  }
+
+  private toggleContainer(id: string): void {
+    const label = this.roomScene.containerLabel(id);
+    if (this.containerLocked(id)) {
+      const def = this.room.containers?.find((c) => c.id === id);
+      this.hud.toast(def?.lockedMessage ?? `${label}: 잠겨 있다.`, 'warn', 3500);
+      this.audio.wrong();
+      return;
+    }
+    const open = !this.roomScene.isContainerOpen(id);
+    this.roomScene.setContainerOpen(id, open, true);
+    this.audio.paper();
+    if (open) {
+      const inside = this.room.papers.filter((p) => p.inside === id && !this.progress.isCollected(p.id));
+      if (!inside.length) this.hud.toast(`${label}: 아무것도 없다.`, 'info', 2200);
+    }
   }
 
   private handleGlobalKey = (event: KeyboardEvent) => {
@@ -419,6 +452,11 @@ export class Game {
     this.notebook.print('success', `정답! ${period.lockName}에 숫자 **${mission.digit}**이(가) 켜졌어요.`, '미션 해결');
     if (!this.progress.periodSolved(periodIndex)) this.notebook.offerNext();
     this.updateLock(periodIndex, true);
+    for (const container of this.room.containers ?? []) {
+      if (container.unlockedBy !== mission.id) continue;
+      this.roomScene.setContainerLocked(container.id, false);
+      this.hud.toast(`${this.roomScene.containerLabel(container.id)}의 잠금이 풀렸다!`, 'success', 4500);
+    }
     if (mission.effect === 'power') {
       this.roomScene.setPower(true, true);
       this.hud.toast('전원이 복구되어 방이 밝아졌다!', 'success');
@@ -576,6 +614,14 @@ export class Game {
           const rect = this.canvas.getBoundingClientRect();
           return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height, visible: p.z < 1 };
         },
+        openContainer: (id: string, open = true) => {
+          this.roomScene.setContainerLocked(id, false);
+          this.roomScene.setContainerOpen(id, open, false);
+        },
+        lookAtContainer: (id: string) => {
+          const pos = this.roomScene.containerWorldPosition(id);
+          if (pos) this.look.lookAtPoint(pos, true);
+        },
         lookAtPaper: (id: string) => {
           const pos = this.roomScene.paperWorldPosition(id);
           if (pos) this.look.lookAtPoint(pos, true);
@@ -612,4 +658,10 @@ export class Game {
       },
     };
   }
+}
+
+/** 자신과 모든 부모가 보이는 상태인지 */
+function isShown(object: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
+  return true;
 }

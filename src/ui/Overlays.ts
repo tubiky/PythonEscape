@@ -108,11 +108,11 @@ export class Overlays {
 
   /** 학습 코스(방) 선택. 다른 코스를 고르면 주소의 ?room= 을 바꿔 다시 불러옵니다. */
   private roomPicker(): HTMLElement | null {
-    if (ROOMS.length < 2) return null;
+    if (ROOMS.filter((room) => !room.hidden).length < 2) return null;
     return h(
       'div',
       { class: 'room-picker', role: 'group', 'aria-label': '학습 코스 선택' },
-      ROOMS.map((room) => {
+      ROOMS.filter((room) => !room.hidden).map((room) => {
         const current = room.id === this.room.id;
         const total = room.periods.reduce((s, p) => s + p.missions.length, 0);
         const solved = savedSolvedCount(room.id);
