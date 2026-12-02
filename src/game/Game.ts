@@ -17,8 +17,6 @@ import { Notebook } from '../ui/Notebook';
 import { Overlays } from '../ui/Overlays';
 import { PaperModal } from '../ui/PaperModal';
 
-const DOOR_LOOK = new THREE.Vector3(0.28, 1.36, -3.5);
-
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly camera = new THREE.PerspectiveCamera(62, 1, 0.05, 40);
@@ -180,6 +178,7 @@ export class Game {
       this.roomScene.setContainerLocked(id, this.containerLocked(id));
       this.roomScene.setContainerOpen(id, false, false);
     }
+    if (this.progress.escaped && this.room.finale) this.roomScene.setContainerOpen(this.room.finale.container, true, false);
     if (this.progress.escaped) this.roomScene.openDoor(false);
     else this.roomScene.closeDoor();
     this.hud.refresh();
@@ -194,13 +193,18 @@ export class Game {
     if (announce) this.hud.toast('진행 기록을 초기화했어요.', 'info');
   }
 
-  /** 잠금을 풀 미션이 정해져 있고 아직 풀지 않았으면 잠김 */
+  /** 잠금을 풀 미션이 정해져 있고 그중 하나라도 아직 풀지 않았으면 잠김 */
   private containerLocked(id: string): boolean {
     const def = this.room.containers?.find((c) => c.id === id);
-    return Boolean(def?.unlockedBy && !this.progress.isSolved(def.unlockedBy));
+    if (!def?.unlockedBy) return false;
+    const missions = Array.isArray(def.unlockedBy) ? def.unlockedBy : [def.unlockedBy];
+    return missions.some((m) => !this.progress.isSolved(m));
   }
 
   private powerRestored(): boolean {
+    // 전원 복구 미션이 없는 방은 처음부터 불이 켜져 있습니다.
+    const hasPowerMission = this.room.periods.some((p) => p.missions.some((m) => m.effect === 'power'));
+    if (!hasPowerMission) return true;
     return this.room.periods.some((p) => p.missions.some((m) => m.effect === 'power' && this.progress.isSolved(m.id)));
   }
 
@@ -306,7 +310,7 @@ export class Game {
       const solved = p.missions.filter((m) => this.progress.isSolved(m.id)).length;
       return `${p.lockName} ${this.progress.periodSolved(i) ? '열림' : `${solved}/${p.missions.length}`}`;
     });
-    this.hud.toast(`문이 잠겨 있다 — ${lines.join(' · ')}`, 'info', 4000);
+    this.hud.toast(`${this.room.doorMessage ?? '문이 잠겨 있다'} — ${lines.join(' · ')}`, 'info', 4500);
   }
 
   private toggleNotebook(): void {
@@ -453,9 +457,13 @@ export class Game {
     if (!this.progress.periodSolved(periodIndex)) this.notebook.offerNext();
     this.updateLock(periodIndex, true);
     for (const container of this.room.containers ?? []) {
-      if (container.unlockedBy !== mission.id) continue;
+      const needs = Array.isArray(container.unlockedBy) ? container.unlockedBy : [container.unlockedBy];
+      // 이번 미션으로 마지막 조건이 채워진 칸만 엽니다. 마무리 칸은 탈출 장면에서 엽니다.
+      if (!needs.includes(mission.id) || this.containerLocked(container.id)) continue;
       this.roomScene.setContainerLocked(container.id, false);
-      this.hud.toast(`${this.roomScene.containerLabel(container.id)}의 잠금이 풀렸다!`, 'success', 4500);
+      if (container.id !== this.room.finale?.container) {
+        this.hud.toast(`${this.roomScene.containerLabel(container.id)}의 잠금이 풀렸다!`, 'success', 5000);
+      }
     }
     if (mission.effect === 'power') {
       this.roomScene.setPower(true, true);
@@ -503,7 +511,7 @@ export class Game {
   private playLockOpen(periodIndex: number): void {
     const period = this.room.periods[periodIndex];
     const prevFov = this.look.fovTarget;
-    this.look.lookAtPoint(DOOR_LOOK);
+    this.look.lookAtPoint(this.roomScene.lockFocus);
     this.look.setFov(42);
     window.setTimeout(() => this.audio.lockOpen(), 250);
     window.setTimeout(() => {
@@ -516,8 +524,12 @@ export class Game {
   }
 
   private playEscape(): void {
+    if (this.room.finale) {
+      this.playFinaleEscape(this.room.finale);
+      return;
+    }
     this.setNotebook(false);
-    this.look.lookAtPoint(DOOR_LOOK);
+    this.look.lookAtPoint(this.roomScene.lockFocus);
     this.look.setFov(48);
     window.setTimeout(() => this.audio.lockOpen(), 250);
     window.setTimeout(() => {
@@ -528,6 +540,31 @@ export class Game {
       this.look.setFov(62);
       this.overlays.escaped(() => undefined);
     }, 4300);
+  }
+
+  /** 보관함 자물쇠가 모두 열림 → 보관함이 열리고 공구를 꺼냄 → 문을 부수고 나감 */
+  private playFinaleEscape(finale: NonNullable<RoomDef['finale']>): void {
+    this.setNotebook(false);
+    this.look.lookAtPoint(this.roomScene.lockFocus);
+    this.look.setFov(48);
+    window.setTimeout(() => this.audio.lockOpen(), 250);
+    window.setTimeout(() => {
+      this.roomScene.setContainerOpen(finale.container, true, true);
+      this.audio.door();
+      this.hud.toast(finale.message, 'success', 4000);
+    }, 1900);
+    window.setTimeout(() => {
+      this.look.lookAtPoint(new THREE.Vector3(0, 1.2, -3.5));
+      this.look.setFov(55);
+    }, 3700);
+    window.setTimeout(() => {
+      this.roomScene.openDoor(true);
+      this.audio.door();
+    }, 4600);
+    window.setTimeout(() => {
+      this.look.setFov(62);
+      this.overlays.escaped(() => undefined);
+    }, 7000);
   }
 
   /* ───────────── 테스트 훅 / 진단 ───────────── */
@@ -614,6 +651,7 @@ export class Game {
           const rect = this.canvas.getBoundingClientRect();
           return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height, visible: p.z < 1 };
         },
+        isContainerOpen: (id: string) => this.roomScene.isContainerOpen(id),
         openContainer: (id: string, open = true) => {
           this.roomScene.setContainerLocked(id, false);
           this.roomScene.setContainerOpen(id, open, false);

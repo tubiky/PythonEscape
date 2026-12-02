@@ -61,6 +61,8 @@ export class RoomScene {
   private readonly anemometer = new THREE.Group();
   private readonly containers = new Map<string, ContainerObject>();
   private lightPanels: THREE.Mesh[] = [];
+  /** 자물쇠가 걸린 곳의 월드 좌표 (자물쇠가 열릴 때 시점을 돌릴 곳) */
+  readonly lockFocus = new THREE.Vector3(0.28, 1.36, -3.5);
   private hovered: PaperObject | null = null;
   private doorOpen = 0;
   private doorOpening = false;
@@ -374,9 +376,9 @@ export class RoomScene {
     this.doorPivot.add(handle);
     this.doorPivot.add(box(0.05, 0.14, 0.012, brass, DOOR.width - 0.1, 1.0, 0.03));
 
-    // 자물쇠: 문 오른쪽에 걸쇠와 함께 세로로
+    // 자물쇠: 문 오른쪽에 걸쇠와 함께 세로로. 교무실은 문이 아니라 공구 보관함에 겁니다 (buildStaffroom).
     const ys = [1.68, 1.36, 1.04].slice(0, this.room.periods.length);
-    this.room.periods.forEach((period, i) => {
+    if (this.room.theme.props !== 'staffroom') this.room.periods.forEach((period, i) => {
       const y = ys[i] ?? 1.68 - i * 0.32;
       const hasp = box(0.2, 0.05, 0.02, std('#555a5e', 0.4, 0.8), DOOR.width - 0.27, y + 0.15, 0.035);
       this.doorPivot.add(hasp);
@@ -654,7 +656,20 @@ export class RoomScene {
   }
 
   private buildStaffroom(): void {
-    const built = buildStaffroom(this.scene, this.screen.texture, '터미널 (미션 수첩 열기)', ROOM.halfX, ROOM.halfZ, ROOM.height);
+    const cabinetSign = this.room.containers?.find((c) => c.id === 'cabinet')?.label ?? '공용 수납장';
+    const built = buildStaffroom(this.scene, this.screen.texture, '터미널 (미션 수첩 열기)', cabinetSign, ROOM.halfX, ROOM.halfZ, ROOM.height);
+    // 과목 자물쇠를 보관함 앞에 위에서 아래로 겁니다.
+    this.room.periods.forEach((period, i) => {
+      const lock = this.makeLock(period.lockColor, period.missions.length);
+      lock.group.position.copy(built.lockPosition(i, this.room.periods.length));
+      lock.group.scale.setScalar(1.2);
+      lock.basePosition.copy(lock.group.position);
+      lock.fallSpin = (i % 2 === 0 ? 1 : -1) * (0.8 + i * 0.3);
+      built.lockMount.add(lock.group);
+      this.locks.push(lock);
+    });
+    built.lockMount.updateMatrixWorld(true);
+    built.lockMount.localToWorld(this.lockFocus.copy(built.lockPosition(Math.floor((this.room.periods.length - 1) / 2), this.room.periods.length)));
     this.interactables.push(...built.terminal);
     this.lightPanels = built.lightPanels;
     // 형광등 아래쪽이 밝게: 전등 위치를 천장 가까이로

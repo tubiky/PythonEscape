@@ -1,18 +1,19 @@
-import type { ContainerDef, PaperDef, PeriodDef, RoomDef } from '../../types';
-
-const HALF_PI = Math.PI / 2;
+import type { ContainerDef, RoomDef } from '../../types';
+import { PERIODS } from './missions';
+import { PAPERS } from './papers';
 
 /*
- * 교무실 (만드는 중)
+ * 교무실: 곽민주 선생님의 과학 퀴즈
  *
- * 공간만 먼저 만든 방입니다. 미션과 단서는 아직 임시이고, 시작 화면 코스 목록에도 나오지 않습니다.
- * 주소 끝에 ?room=staffroom 을 붙여 들어가 볼 수 있어요.
+ * 공구 보관함에 과목별 자물쇠 4개(물리·화학·생명과학·지구과학)가 걸려 있고,
+ * 과목 하나를 다 풀 때마다 다음 과목 퀴즈 카드가 든 서랍이 열립니다.
+ * 자물쇠를 모두 열면 보관함의 공구로 잠긴 문을 부수고 탈출합니다.
  *
  * 배치 (위에서 본 모습, 북쪽 = 출입문)
  *   책상 A  정보 선생님   서쪽, 서랍이 동쪽(방 가운데)을 봄. 미션 수첩 터미널이 있는 책상
- *   책상 B  1학년 부장    동쪽, 서랍이 서쪽을 봄
+ *   책상 B  곽민주 선생님 동쪽, 서랍이 서쪽을 봄 (과학 선생님)
  *   책상 C  담임 선생님   남쪽, 서랍이 북쪽을 봄
- *   공용 수납장           남동쪽 벽, 양문형, 번호 자물쇠
+ *   공구 보관함           남동쪽 벽, 양문형, 과목별 자물쇠 4개
  *
  * 칸 id: desk-a-1 ~ desk-a-3, desk-b-1 ~ desk-b-3, desk-c-1 ~ desk-c-3 (1이 맨 위 서랍), cabinet
  *
@@ -24,113 +25,52 @@ const HALF_PI = Math.PI / 2;
  *           x는 좌우(±0.45), z는 앞쪽이 +(±0.2)
  */
 
-const DEMO_MISSION = 'staff-demo';
+const PHYSICS = ['fall', 'accel'];
+const CHEMISTRY = ['mole', 'ph'];
+const BIOLOGY = ['dna', 'mendel'];
+const EARTH = ['quake', 'stars'];
 
-/** 임시 차시. 미션을 만들면 바꿉니다. */
-const PERIODS: PeriodDef[] = [
-  {
-    id: 'p1',
-    label: '임시',
-    title: '공간 미리보기',
-    lockName: '교무실 문 자물쇠',
-    lockColor: '#8a9096',
-    missions: [
-      {
-        id: DEMO_MISSION,
-        title: '(임시) 잠금 풀기 시험',
-        topic: 'print',
-        story: '공간 미리보기용 임시 미션입니다. 풀면 잠긴 서랍과 수납장이 모두 열리고 문도 열립니다.',
-        task: ['`print("열려라")`를 실행하고 제출하세요.'],
-        papers: [],
-        clue: '종이가 필요 없는 미션입니다.',
-        starter: 'print("열려라")\n',
-        solution: 'print("열려라")',
-        hints: ['그대로 제출하면 됩니다.'],
-        digit: 0,
-      },
-    ],
-  },
-];
-
-/** 군데군데 잠긴 칸. 여기 없는 칸은 잠기지 않은 빈 칸입니다. */
+/** 잠긴 칸. 여기 없는 칸은 잠기지 않은 칸입니다. */
 const CONTAINERS: ContainerDef[] = [
-  { id: 'desk-a-1', unlockedBy: DEMO_MISSION, lockedMessage: '정보 선생님 책상 첫째 서랍: 열쇠로 잠겨 있다.' },
-  { id: 'desk-b-2', unlockedBy: DEMO_MISSION, lockedMessage: '1학년 부장 책상 둘째 서랍: 잠겨 있다.' },
-  { id: 'desk-c-1', unlockedBy: DEMO_MISSION, lockedMessage: '담임 선생님 책상 첫째 서랍: 잠겨 있다.' },
-  { id: 'desk-c-3', unlockedBy: DEMO_MISSION, lockedMessage: '담임 선생님 책상 셋째 서랍: 잠겨 있다.' },
+  {
+    id: 'desk-b-1',
+    unlockedBy: PHYSICS,
+    lockedMessage: '곽민주 선생님 책상 첫째 서랍: 잠겨 있다. "물리 퀴즈를 다 푼 학생만 열 수 있음"이라는 쪽지가 붙어 있다.',
+  },
+  {
+    id: 'desk-a-1',
+    unlockedBy: CHEMISTRY,
+    lockedMessage: '정보 선생님 책상 첫째 서랍: 잠겨 있다. 곽 선생님 글씨로 "화학 퀴즈 다음!"이라고 적혀 있다.',
+  },
+  {
+    id: 'desk-c-1',
+    unlockedBy: BIOLOGY,
+    lockedMessage: '담임 선생님 책상 첫째 서랍: 잠겨 있다. "생명과학까지 풀었니?"라는 메모가 붙어 있다.',
+  },
   {
     id: 'cabinet',
-    unlockedBy: DEMO_MISSION,
-    lockedMessage: '공용 수납장: 세 자리 번호 자물쇠가 걸려 있다.',
-  },
-];
-
-/** 위치 확인용 임시 종이 (분위기용, 미션과 관계없음) */
-const PAPERS: PaperDef[] = [
-  {
-    id: 'staff_sticky',
-    title: '모니터 메모',
-    style: 'sticky',
-    position: [-2.622, 1.24, -0.65],
-    rotation: [0, HALF_PI, 0.1],
-    size: [0.14, 0.14],
-    where: '정보 선생님 책상 모니터',
-    blocks: [{ type: 'text', text: '퇴근 전에 서랍 잠그기!' }],
-    decoy: true,
-  },
-  {
-    id: 'staff_open_drawer',
-    title: '보충수업 명단',
-    style: 'sheet',
-    inside: 'desk-a-2',
-    position: [0, 0.003, 0.08],
-    rotation: [-HALF_PI, 0, 0.1],
-    size: [0.21, 0.28],
-    where: '정보 선생님 책상 둘째 서랍',
-    blocks: [{ type: 'text', text: '(임시 종이) 잠기지 않은 서랍 안 종이 위치 확인용' }],
-    decoy: true,
-  },
-  {
-    id: 'staff_locked_drawer',
-    title: '열쇠 보관 메모',
-    style: 'card',
-    inside: 'desk-a-1',
-    position: [0.02, 0.003, 0.08],
-    rotation: [-HALF_PI, 0, -0.15],
-    size: [0.18, 0.12],
-    where: '정보 선생님 책상 첫째 서랍',
-    blocks: [{ type: 'text', text: '(임시 종이) 잠긴 서랍 안 종이 위치 확인용' }],
-    decoy: true,
-  },
-  {
-    id: 'staff_cabinet',
-    title: '수납장 속 문서',
-    style: 'clipboard',
-    inside: 'cabinet',
-    position: [0.2, 0.9, 0.05],
-    rotation: [-HALF_PI, 0, 0.05],
-    size: [0.24, 0.32],
-    where: '공용 수납장 2단 선반',
-    blocks: [{ type: 'text', text: '(임시 종이) 수납장 안 종이 위치 확인용' }],
-    decoy: true,
+    label: '공구 보관함',
+    unlockedBy: [...PHYSICS, ...CHEMISTRY, ...BIOLOGY, ...EARTH],
+    lockedMessage: '공구 보관함: 빨강·파랑·초록·노랑 자물쇠 4개가 걸려 있다. 미션 수첩에서 퀴즈를 풀어 숫자를 맞춰야 한다.',
   },
 ];
 
 export const STAFF_ROOM: RoomDef = {
   id: 'staffroom',
   title: '교무실',
-  subtitle: '학교 교무실 방탈출 (만드는 중)',
-  level: '준비 중',
-  summary: '잠긴 서랍과 수납장에서 단서를 찾아 교무실을 탈출',
+  subtitle: '곽민주 선생님의 과학 퀴즈 방탈출',
+  level: '응용',
+  summary: '물리·화학·생명과학·지구과학 퀴즈를 Python으로. 조건문, 반복문, 딕셔너리, 함수, 정렬',
   theme: { wall: '#e4e0d4', lower: '#6b7f73', rug: '#556b5f', props: 'staffroom', terminal: 'STAFF ROOM PC' },
   downloadNote: '처음 시작할 때 Python(약 10MB)을 내려받습니다.',
   intro: [
-    '방과 후, 성적 처리를 도와 드리러 교무실에 왔다. 잠깐 정신을 판 사이 선생님들은 모두 퇴근했고, 교무실 문은 밖에서 잠겨 버렸다.',
-    '선생님 책상 서랍과 공용 수납장은 군데군데 잠겨 있다. 그 안에 교무실 문을 열 단서가 있을지도 모른다.',
-    '(만드는 중인 방입니다. 지금은 공간만 둘러볼 수 있어요.)',
+    '방과 후 교무실에서 일을 돕다가 깜빡 잠이 들었다. 눈을 떠 보니 불 꺼진 복도, 경비 아저씨가 교무실 문을 밖에서 잠그고 가 버렸다.',
+    '문을 부수려면 공구가 필요하다. 학교의 맥가이버, 곽민주 과학 선생님의 공구 보관함에는 빠루와 망치가 있지만, 위험하다며 자물쇠 4개로 잠가 두셨다.',
+    '자물쇠 번호는 선생님이 남긴 물리·화학·생명과학·지구과학 퀴즈의 답. Python으로 퀴즈를 풀어 보관함을 열고 교무실을 탈출하라!',
   ],
+  doorMessage: '교무실 문이 밖에서 잠겨 있다. 공구 보관함의 공구로 부숴야 한다',
+  finale: { container: 'cabinet', message: '공구 보관함이 열렸다! 빠루와 망치를 꺼내 문을 부순다!' },
   periods: PERIODS,
   papers: PAPERS,
   containers: CONTAINERS,
-  hidden: true,
 };

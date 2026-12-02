@@ -39,6 +39,10 @@ export interface StaffroomBuild {
   terminal: THREE.Object3D[];
   /** 천장 형광등 (전원 상태에 따라 밝기가 바뀜) */
   lightPanels: THREE.Mesh[];
+  /** 과목 자물쇠를 거는 곳 (보관함 앞면, 문 사이 이음매). 자물쇠는 이 물체의 자식으로 붙입니다. */
+  lockMount: THREE.Object3D;
+  /** 자물쇠 i번을 거는 높이와 앞쪽 위치 (lockMount 기준) */
+  lockPosition(index: number, total: number): THREE.Vector3;
 }
 
 interface DeskSpec {
@@ -56,7 +60,7 @@ interface DeskSpec {
 
 const DESKS: DeskSpec[] = [
   { key: 'a', name: '정보 선생님', x: -2.45, z: -0.4, rotY: Math.PI / 2, side: -1, terminal: true },
-  { key: 'b', name: '1학년 부장', x: 2.45, z: -0.4, rotY: -Math.PI / 2, side: 1 },
+  { key: 'b', name: '곽민주 선생님', x: 2.45, z: -0.4, rotY: -Math.PI / 2, side: 1 },
   { key: 'c', name: '담임 선생님', x: -0.9, z: 2.55, rotY: Math.PI, side: -1 },
 ];
 
@@ -72,7 +76,15 @@ const DRAWERS: [number, number][] = [
 ];
 const DRAWER_TRAVEL = 0.46;
 
-export function buildStaffroom(scene: THREE.Scene, screenTexture: THREE.Texture, terminalLabel: string, halfX: number, halfZ: number, height: number): StaffroomBuild {
+export function buildStaffroom(
+  scene: THREE.Scene,
+  screenTexture: THREE.Texture,
+  terminalLabel: string,
+  cabinetSign: string,
+  halfX: number,
+  halfZ: number,
+  height: number,
+): StaffroomBuild {
   const slots: ContainerSlot[] = [];
   const terminal: THREE.Object3D[] = [];
 
@@ -80,10 +92,18 @@ export function buildStaffroom(scene: THREE.Scene, screenTexture: THREE.Texture,
     const desk = buildDesk(spec, slots, terminal, screenTexture, terminalLabel);
     scene.add(desk);
   }
-  scene.add(buildCabinet(slots, 2.25, halfZ - 0.25));
+  const cabinet = buildCabinet(slots, cabinetSign, 2.25, halfZ - 0.25);
+  scene.add(cabinet);
   buildWallDecor(scene, halfX, halfZ);
   const lightPanels = buildLights(scene, height);
-  return { slots, terminal, lightPanels };
+  return {
+    slots,
+    terminal,
+    lightPanels,
+    lockMount: cabinet,
+    // 문 이음매를 따라 위에서 아래로
+    lockPosition: (index, total) => new THREE.Vector3(0, 1.45 - index * (total > 3 ? 0.22 : 0.28), CABINET.d / 2 + 0.07),
+  };
 }
 
 /* ───────────── 책상 ───────────── */
@@ -262,10 +282,12 @@ function makeDrawer(id: string, label: string, w: number, h: number, d: number):
 
 /* ───────────── 공용 수납장 ───────────── */
 
-function buildCabinet(slots: ContainerSlot[], x: number, z: number): THREE.Group {
-  const W = 1.0;
-  const H = 1.85;
-  const D = 0.45;
+const CABINET = { w: 1.0, h: 1.85, d: 0.45 };
+
+function buildCabinet(slots: ContainerSlot[], sign: string, x: number, z: number): THREE.Group {
+  const W = CABINET.w;
+  const H = CABINET.h;
+  const D = CABINET.d;
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   g.rotation.y = Math.PI; // 앞면이 북쪽(방 가운데)을 봄
@@ -286,7 +308,24 @@ function buildCabinet(slots: ContainerSlot[], x: number, z: number): THREE.Group
   binderColors.forEach((c, i) => {
     g.add(box(0.06, 0.3, 0.28, std(c, 0.7), -0.4 + i * 0.07, 1.4 + 0.16, -0.05));
   });
-  g.add(box(0.34, 0.22, 0.3, std('#b48a58', 0.85), 0.25, 0.06 + 0.11, -0.03));
+  // 맨 아래 칸: 빨간 공구 상자, 망치, 빠루
+  const red = std('#b3342b', 0.45, 0.3);
+  g.add(box(0.42, 0.2, 0.24, red, 0.2, 0.06 + 0.1, -0.04));
+  g.add(box(0.3, 0.03, 0.03, std('#2b2b2b', 0.5), 0.2, 0.06 + 0.23, -0.04));
+  const steelTool = std('#8a9096', 0.35, 0.85);
+  const handleWood = std('#9a6a3a', 0.6);
+  const hammer = new THREE.Group();
+  hammer.add(box(0.03, 0.32, 0.03, handleWood, 0, 0.16, 0));
+  hammer.add(box(0.13, 0.045, 0.045, steelTool, 0, 0.33, 0));
+  hammer.position.set(-0.32, 0.06, -0.05);
+  hammer.rotation.z = 0.25;
+  g.add(hammer);
+  const crowbar = new THREE.Group();
+  crowbar.add(box(0.022, 0.75, 0.022, std('#b3342b', 0.4, 0.6), 0, 0.375, 0));
+  crowbar.add(box(0.07, 0.022, 0.022, std('#b3342b', 0.4, 0.6), 0.03, 0.755, 0));
+  crowbar.position.set(-0.12, 0.06, -0.15);
+  crowbar.rotation.z = -0.12;
+  g.add(crowbar);
   g.add(box(0.3, 0.06, 0.22, std('#f2efe6', 0.8), -0.25, 0.95 + 0.04, -0.03));
   g.add(box(0.3, 0.05, 0.22, std('#e9e4d6', 0.8), -0.25, 0.95 + 0.095, -0.03));
 
@@ -312,37 +351,25 @@ function buildCabinet(slots: ContainerSlot[], x: number, z: number): THREE.Group
     rightPivot.add(box(0.28, 0.012, 0.004, inner, -doorW / 2, 1.55 + i * 0.035, 0.022));
   }
   // 이름표
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.075), std('#ffffff', 0.5, 0, { map: namePlateTexture('공용 수납장') }));
-  label.position.set(-doorW / 2, 1.3, 0.021);
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.075), std('#ffffff', 0.5, 0, { map: namePlateTexture(sign) }));
+  label.position.set(-doorW / 2, 1.68, 0.021);
   rightPivot.add(label);
 
-  // 걸쇠 + 번호 자물쇠 (잠금이 풀리면 사라짐)
-  const hasp = new THREE.Group();
+  // 잠금 바: 문 가장자리에 세로 철판과 고리. 과목 자물쇠(RoomScene이 lockMount에 검)가 여기에 걸립니다.
   const steel = std('#8a9096', 0.35, 0.85);
-  // 걸쇠 반쪽씩을 문에 달아 문과 함께 움직이게
-  const haspL = box(0.07, 0.035, 0.012, steel, doorW - 0.035, 1.0, 0.03);
-  const haspR = box(0.07, 0.035, 0.012, steel, -doorW + 0.035, 1.0, 0.03);
-  leftPivot.add(haspL);
-  rightPivot.add(haspR);
-  const padlock = new THREE.Group();
-  const lockBody = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 0.03), std('#b3342b', 0.3, 0.6));
-  lockBody.castShadow = true;
-  padlock.add(lockBody);
-  const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.006, 8, 18, Math.PI), std('#c9ced4', 0.25, 1));
-  shackle.position.y = 0.05;
-  padlock.add(shackle);
-  for (let i = 0; i < 3; i += 1) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.016, 10), std('#1b1b1b', 0.5, 0.3));
-    wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(-0.016 + i * 0.016, -0.018, 0.017);
-    padlock.add(wheel);
+  const barL = new THREE.Group();
+  const barR = new THREE.Group();
+  barL.add(box(0.035, 0.95, 0.012, steel, doorW - 0.02, 1.12, 0.03));
+  barR.add(box(0.035, 0.95, 0.012, steel, -doorW + 0.02, 1.12, 0.03));
+  for (let i = 0; i < 4; i += 1) {
+    const y = 1.45 - i * 0.22 + 0.11;
+    barL.add(box(0.05, 0.03, 0.03, steel, doorW - 0.01, y, 0.05));
+    barR.add(box(0.05, 0.03, 0.03, steel, -doorW + 0.01, y, 0.05));
   }
-  padlock.position.set(0, 0.95, D / 2 + 0.05);
-  hasp.add(padlock);
-  hasp.visible = false;
-  haspL.visible = false;
-  haspR.visible = false;
-  g.add(hasp);
+  barL.visible = false;
+  barR.visible = false;
+  leftPivot.add(barL);
+  rightPivot.add(barR);
 
   const interior = new THREE.Object3D();
   interior.position.set(0, 0.06, 0);
@@ -351,7 +378,7 @@ function buildCabinet(slots: ContainerSlot[], x: number, z: number): THREE.Group
   slots.push({
     id: 'cabinet',
     kind: 'cabinet',
-    defaultLabel: '공용 수납장',
+    defaultLabel: sign,
     interior,
     hits: [leftDoor, rightDoor],
     apply: (t) => {
@@ -360,13 +387,10 @@ function buildCabinet(slots: ContainerSlot[], x: number, z: number): THREE.Group
       rightPivot.rotation.y = a;
     },
     setLockable: (lockable) => {
-      hasp.visible = lockable;
-      haspL.visible = lockable;
-      haspR.visible = lockable;
+      barL.visible = lockable;
+      barR.visible = lockable;
     },
-    setLocked: (locked) => {
-      padlock.visible = locked;
-    },
+    setLocked: () => undefined,
   });
   return g;
 }
@@ -407,7 +431,7 @@ function buildWallDecor(scene: THREE.Scene, halfX: number, halfZ: number): void 
   cork.position.set(halfX - 0.032, 1.65, 1.4);
   cork.rotation.y = -Math.PI / 2;
   scene.add(cork);
-  const notes = ['#f4efe2', '#f6d860', '#bfe3f0', '#f4efe2', '#f7c6c6'];
+  const notes = ['#f6d860', '#bfe3f0', '#f7c6c6'];
   notes.forEach((c, i) => {
     const n = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.28), std(c, 0.85));
     n.position.set(halfX - 0.035, 1.75 - (i % 2) * 0.3, 0.85 + i * 0.27);

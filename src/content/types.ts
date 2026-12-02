@@ -52,8 +52,8 @@ export interface ContainerDef {
   id: string;
   /** 마우스를 올리면 보이는 이름 */
   label?: string;
-  /** 이 미션을 풀면 잠금이 풀립니다. 없으면 처음부터 열려 있습니다. */
-  unlockedBy?: string;
+  /** 이 미션(목록이면 모두)을 풀면 잠금이 풀립니다. 없으면 처음부터 열려 있습니다. */
+  unlockedBy?: string | string[];
   /** 잠긴 칸을 눌렀을 때 보이는 안내 */
   lockedMessage?: string;
 }
@@ -132,6 +132,13 @@ export interface RoomDef {
   papers: PaperDef[];
   /** 서랍·수납장의 이름과 잠금 */
   containers?: ContainerDef[];
+  /** 문을 클릭했을 때 안내 앞부분 (기본: '문이 잠겨 있다') */
+  doorMessage?: string;
+  /**
+   * 마지막 자물쇠를 열었을 때 이 칸을 먼저 열고 안내를 보여 준 뒤 문이 열립니다.
+   * 교무실처럼 자물쇠가 문이 아니라 보관함에 걸린 방에서 씁니다.
+   */
+  finale?: { container: string; message: string };
   /** true면 시작 화면 코스 목록에 보이지 않습니다 (?room=<id>로만 들어감). 만드는 중인 방에 씁니다. */
   hidden?: boolean;
 }

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { CODE_LAB } from '../src/content/rooms/codeLab';
 import { DATA_LAB } from '../src/content/rooms/dataLab';
+import { STAFF_ROOM } from '../src/content/rooms/staffRoom';
 
 const room = CODE_LAB;
 
@@ -11,8 +12,20 @@ async function startGame(page: Page, roomId = CODE_LAB.id) {
   await page.waitForFunction(() => window.__THREE_GAME_DIAGNOSTICS__?.runner === 'ready', null, { timeout: 120_000 });
 }
 
+/** 서랍·보관함 쪽으로 시점을 돌린 뒤, 화면 가운데를 실제로 클릭해 엽니다 */
+async function openContainer(page: Page, containerId: string) {
+  if (await page.evaluate((id) => window.__PY_ESCAPE__!.isContainerOpen(id), containerId)) return;
+  await page.evaluate((id) => window.__PY_ESCAPE__!.lookAtContainer(id), containerId);
+  await page.waitForTimeout(150);
+  const box = (await page.locator('#game-canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => page.evaluate((id) => window.__PY_ESCAPE__!.isContainerOpen(id), containerId)).toBe(true);
+  await page.waitForTimeout(600); // 서랍이 다 나올 때까지
+}
+
 /** 종이 쪽으로 시점을 돌린 뒤, 실제 마우스 클릭으로 열고 수집 */
-async function collectPaper(page: Page, paperId: string) {
+async function collectPaper(page: Page, paperId: string, inside?: string) {
+  if (inside) await openContainer(page, inside);
   await page.evaluate((id) => window.__PY_ESCAPE__!.lookAtPaper(id), paperId);
   await page.waitForTimeout(150);
   const point = await page.evaluate((id) => window.__PY_ESCAPE__!.projectPaper(id), paperId);
@@ -40,7 +53,8 @@ async function typeCode(page: Page, code: string) {
   await page.keyboard.insertText(code);
 }
 
-for (const room of [CODE_LAB, DATA_LAB]) test(`${room.level}: 9개 미션을 모두 풀어 탈출한다`, async ({ page }, testInfo) => {
+for (const room of [CODE_LAB, DATA_LAB, STAFF_ROOM]) test(`${room.level}: 미션을 모두 풀어 탈출한다`, async ({ page }, testInfo) => {
+  const total = room.periods.reduce((s, p) => s + p.missions.length, 0);
   test.setTimeout(420_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -53,7 +67,7 @@ for (const room of [CODE_LAB, DATA_LAB]) test(`${room.level}: 9개 미션을 모
   for (const [periodIndex, period] of room.periods.entries()) {
     for (const [missionIndex, mission] of period.missions.entries()) {
       await setNotebook(page, false);
-      for (const paperId of mission.papers) await collectPaper(page, paperId);
+      for (const paperId of mission.papers) await collectPaper(page, paperId, room.papers.find((p) => p.id === paperId)?.inside);
       await setNotebook(page, true);
       await page.locator('.period-tab').nth(periodIndex).click();
       await page.locator('.mission-chip').nth(missionIndex).click();
@@ -91,14 +105,14 @@ for (const room of [CODE_LAB, DATA_LAB]) test(`${room.level}: 9개 미션을 모
 
   const diag = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__!);
   expect(diag.complete).toBe(true);
-  expect(diag.score).toBe(9);
+  expect(diag.score).toBe(total);
   expect(diag.doorProgress).toBeGreaterThan(0.95);
   await page.screenshot({ path: testInfo.outputPath('escaped.png') });
 
   // 새로고침해도 진행이 유지되고, 시작 화면의 코스 카드에도 표시된다
   await page.reload();
-  await expect(page.getByRole('button', { name: /이어하기 \(9\/9\)/ })).toBeVisible();
-  await expect(page.locator('.room-card.active')).toContainText('9/9 해결');
+  await expect(page.getByRole('button', { name: new RegExp(`이어하기 \\(${total}/${total}\\)`) })).toBeVisible();
+  await expect(page.locator('.room-card.active')).toContainText(`${total}/${total} 해결`);
   expect(errors).toEqual([]);
 });
 
