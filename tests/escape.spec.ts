@@ -119,7 +119,7 @@ for (const room of [CODE_LAB, DATA_LAB, STAFF_ROOM]) test(`${room.level}: 미션
 test('시작 화면에서 학습 코스를 고를 수 있다', async ({ page }) => {
   await page.goto('./?test');
   await expect(page.locator('.room-card.active')).toContainText('기초 문법');
-  await page.locator('.room-card', { hasText: 'pandas' }).click();
+  await page.locator('.room-card', { hasText: '심화' }).click();
   await expect(page).toHaveURL(/room=data-lab/);
   await expect(page.locator('h1')).toHaveText(DATA_LAB.title);
   await expect(page.locator('.room-card.active')).toContainText('심화');

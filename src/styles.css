@@ -1094,6 +1094,8 @@ code {
 
 .room-card {
   display: grid;
+  align-content: start;
+  word-break: keep-all;
   gap: 2px;
   text-align: left;
   font: inherit;
@@ -1102,6 +1104,7 @@ code {
   border-radius: var(--radius);
   background: rgba(255, 255, 255, 0.55);
   color: var(--ink);
+  text-decoration: none;
   cursor: pointer;
 }
 

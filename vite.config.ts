@@ -17,7 +17,7 @@ export default defineConfig({
   build: {
     sourcemap: false,
     chunkSizeWarningLimit: 1400,
-    // 게임(/)과 1차시 튜토리얼(/tutorial/) 두 페이지
+    // 게임(/)과 튜토리얼(/tutorial/) 두 페이지
     rollupOptions: { input: ['index.html', 'tutorial/index.html'] },
   },
 });

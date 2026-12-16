@@ -1,6 +1,8 @@
 import { ROOMS } from '../content/rooms';
 import type { PeriodDef, RoomDef } from '../content/types';
 import type { Progress } from '../state/Progress';
+import { LESSONS } from '../tutorial/lessons';
+import { loadTutorialProgress } from '../tutorial/progress';
 import { formatDuration, h } from './dom';
 import { trapFocus } from './PaperModal';
 
@@ -106,12 +108,21 @@ export class Overlays {
     );
   }
 
-  /** 학습 코스(방) 선택. 다른 코스를 고르면 주소의 ?room= 을 바꿔 다시 불러옵니다. */
-  private roomPicker(): HTMLElement | null {
-    if (ROOMS.filter((room) => !room.hidden).length < 2) return null;
+  /** 학습 코스 선택. 튜토리얼은 별도 페이지로 가고, 방을 고르면 주소의 ?room= 을 바꿔 다시 불러옵니다. */
+  private roomPicker(): HTMLElement {
+    const learned = loadTutorialProgress().solved;
+    const done = LESSONS.filter((lesson) => learned.includes(lesson.id)).length;
     return h(
       'div',
       { class: 'room-picker', role: 'group', 'aria-label': '학습 코스 선택' },
+      h(
+        'a',
+        { class: 'room-card', href: './tutorial/' },
+        h('span', { class: 'room-level' }, '튜토리얼'),
+        h('strong', { class: 'room-name' }, '방탈출 전에 배우기'),
+        h('span', { class: 'room-summary' }, 'Python 기초부터 pandas, matplotlib까지 예제와 연습으로 익혀요'),
+        h('span', { class: 'room-progress' }, done ? `연습 ${done}/${LESSONS.length} 해결` : `연습 ${LESSONS.length}개`),
+      ),
       ROOMS.filter((room) => !room.hidden).map((room) => {
         const current = room.id === this.room.id;
         const total = room.periods.reduce((s, p) => s + p.missions.length, 0);
