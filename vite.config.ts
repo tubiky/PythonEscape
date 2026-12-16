@@ -8,6 +8,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5188,
     strictPort: true,
+    // 자동 테스트 중에 파일이 바뀌어도 페이지를 새로고침하지 않습니다 (playwright.config.ts에서 켬)
+    watch: process.env.NO_WATCH ? null : undefined,
   },
   preview: {
     host: '127.0.0.1',

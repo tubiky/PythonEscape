@@ -18,6 +18,8 @@ export default defineConfig({
   },
   webServer: process.env.BASE_URL ? undefined : {
     command: 'npm run dev',
+    // 테스트 도중 파일이 바뀌면 개발 서버가 페이지를 새로고침해 진행 중인 테스트가 깨지므로 파일 감시를 끕니다.
+    env: { NO_WATCH: '1' },
     url: 'http://127.0.0.1:5188',
     // Reuse a dev server that is already running for the canvas inspector;
     // CI always starts a fresh one.
